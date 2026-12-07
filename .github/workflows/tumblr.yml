@@ -1,0 +1,40 @@
+name: Auto Post to Tumblr
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 13 * * 1,3,5"  # Mon, Wed, Fri at 13:30 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  post-tumblr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pytumblr requests beautifulsoup4
+
+      - name: Post to Tumblr
+        env:
+          TUMBLR_CONSUMER_KEY: ${{ secrets.TUMBLR_CONSUMER_KEY }}
+          TUMBLR_CONSUMER_SECRET: ${{ secrets.TUMBLR_CONSUMER_SECRET }}
+          TUMBLR_TOKEN: ${{ secrets.TUMBLR_TOKEN }}
+          TUMBLR_SECRET: ${{ secrets.TUMBLR_SECRET }}
+          TUMBLR_BLOG: ${{ secrets.TUMBLR_BLOG }}
+        run: python sync_tumblr.py
+
+      - name: Save posted log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add posted_tumblr.json
+          git diff --staged --quiet || git commit -m "Log Tumblr post"
+          git pull --rebase && git push
