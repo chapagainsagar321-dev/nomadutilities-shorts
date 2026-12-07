@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 FEED_URL = "https://nomadutilities.com/feed.xml"
 POSTED_FILE = "posted_tumblr.json"
-POST_STATE = "draft"  # Switch to "published" after checking your first draft!
+POST_STATE = "published"  # Switch to "published" after checking your first draft!
 
 
 def load_posted():
