@@ -1,0 +1,40 @@
+name: Auto Upload Nomad Utilities 16:9 Explainer
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 12 * * 2,4"  # Tue & Thu at 12:30 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload-long:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg & dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install pillow requests beautifulsoup4 edge-tts gtts google-api-python-client google-auth-oauthlib
+
+      - name: Generate and upload 16:9 video
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python make_long.py
+
+      - name: Save posted log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add posted_long.json
+          git diff --staged --quiet || git commit -m "Log uploaded 16:9 video"
+          git push
