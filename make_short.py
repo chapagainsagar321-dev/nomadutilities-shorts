@@ -141,30 +141,30 @@ def build_copy(item):
     }
 
 
-def make_text_overlay(lines, filename, font_size=50, text_color=(255, 255, 255, 255), y_center=960, box_alpha=170):
+def make_text_overlay(lines, filename, font_size=44, text_color=(255, 255, 255, 255), y_center=1360, box_alpha=145):
     img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     font = ImageFont.truetype(FONT_PATH, font_size)
 
     text_block = "\n".join(lines)
-    bbox = draw.multiline_textbbox((0, 0), text_block, font=font, spacing=18, align="center")
+    bbox = draw.multiline_textbbox((0, 0), text_block, font=font, spacing=14, align="center")
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
 
-    pad_x, pad_y = 50, 40
+    pad_x, pad_y = 32, 24
     x1 = max(40, (1080 - tw) // 2 - pad_x)
     x2 = min(1040, (1080 + tw) // 2 + pad_x)
     y1 = y_center - th // 2 - pad_y
     y2 = y_center + th // 2 + pad_y
 
-    draw.rounded_rectangle([x1, y1, x2, y2], radius=28, fill=(15, 23, 42, box_alpha))
+    draw.rounded_rectangle([x1, y1, x2, y2], radius=22, fill=(15, 23, 42, box_alpha))
     draw.multiline_text(
         (540, y_center),
         text_block,
         font=font,
         fill=text_color,
         anchor="mm",
-        spacing=18,
+        spacing=14,
         align="center",
     )
     img.save(filename)
