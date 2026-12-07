@@ -30,6 +30,10 @@ def clean_text(raw):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def clean_url(url):
+    return (url or "").split("?")[0].strip()
+
+
 def fetch_newest_unposted(posted_urls):
     resp = requests.get(FEED_URL, timeout=30)
     resp.raise_for_status()
@@ -38,7 +42,7 @@ def fetch_newest_unposted(posted_urls):
     items = []
     for item in root.findall(".//item"):
         title = clean_text(item.findtext("title"))
-        link = (item.findtext("link") or "").strip()
+        link = clean_url(item.findtext("link"))
         summary = clean_text(item.findtext("description"))
         if link and link not in posted_urls:
             items.append({"title": title, "link": link, "summary": summary})
@@ -48,7 +52,7 @@ def fetch_newest_unposted(posted_urls):
         for entry in root.findall(".//atom:entry", ns):
             title = clean_text(entry.findtext("atom:title", default="", namespaces=ns))
             link_el = entry.find("atom:link", ns)
-            link = (link_el.attrib.get("href", "") if link_el is not None else "").strip()
+            link = clean_url(link_el.attrib.get("href", "") if link_el is not None else "")
             summary = clean_text(
                 entry.findtext("atom:summary", default="", namespaces=ns)
                 or entry.findtext("atom:content", default="", namespaces=ns)
@@ -75,12 +79,23 @@ def get_pin_url(page_url):
 
 def post_to_tumblr(item):
     client = pytumblr.TumblrRestClient(
-        os.environ["TUMBLR_CONSUMER_KEY"],
-        os.environ["TUMBLR_CONSUMER_SECRET"],
-        os.environ["TUMBLR_TOKEN"],
-        os.environ["TUMBLR_SECRET"],
+        os.environ["TUMBLR_CONSUMER_KEY"].strip(),
+        os.environ["TUMBLR_CONSUMER_SECRET"].strip(),
+        os.environ["TUMBLR_TOKEN"].strip(),
+        os.environ["TUMBLR_SECRET"].strip(),
     )
-    blog = os.environ["TUMBLR_BLOG"].strip()
+
+    info = client.info()
+    available = [b["name"] for b in info.get("user", {}).get("blogs", [])]
+    print("Available Tumblr blogs on this account:", available)
+
+    raw_blog = os.environ["TUMBLR_BLOG"].strip()
+    blog = urlparse(raw_blog).netloc or raw_blog.strip("/")
+    blog_short = blog.replace(".tumblr.com", "")
+    if available and blog_short not in available:
+        blog = available[0]
+        print("Using matched blog:", blog)
+
     title_clean = item["title"].replace(" | Nomad Utilities", "").strip()
     utm_link = f"{item['link']}?utm_source=tumblr&utm_medium=social"
     tags = ["digital nomad", "remote work", "expat", "travel tools", "nomad utilities"]
