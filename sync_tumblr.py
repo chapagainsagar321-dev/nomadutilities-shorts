@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
@@ -10,7 +11,7 @@ from bs4 import BeautifulSoup
 
 FEED_URL = "https://nomadutilities.com/feed.xml"
 POSTED_FILE = "posted_tumblr.json"
-POST_STATE = "published"  # Switch to "published" after checking your first draft!
+POST_STATE = "draft"  # Switch to "published" after checking your first draft!
 
 
 def load_posted():
@@ -69,9 +70,19 @@ def get_pin_url(page_url):
     path = urlparse(page_url).path.strip("/")
     pin_url = f"https://nomadutilities.com/images/pins/{path}.jpg"
     try:
-        r = requests.head(pin_url, timeout=15, allow_redirects=True)
-        if r.status_code == 200:
+        r = requests.get(pin_url, timeout=15, stream=True)
+        if r.status_code == 200 and "image" in r.headers.get("Content-Type", ""):
             return pin_url
+    except Exception:
+        pass
+
+    try:
+        page = requests.get(page_url, timeout=20)
+        if page.status_code == 200:
+            soup = BeautifulSoup(page.text, "html.parser")
+            og = soup.find("meta", property="og:image")
+            if og and og.get("content"):
+                return og["content"].strip()
     except Exception:
         pass
     return None
@@ -101,28 +112,25 @@ def post_to_tumblr(item):
     tags = ["digital nomad", "remote work", "expat", "travel tools", "nomad utilities"]
 
     pin_url = get_pin_url(item["link"])
+    local_imgs = [f for f in os.listdir(".") if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+    caption = (
+        f"<p><strong>{title_clean}</strong></p>"
+        f"<p>{item['summary']}</p>"
+        f'<p><a href="{utm_link}">Read the full guide on Nomad Utilities &rarr;</a></p>'
+    )
+
     if pin_url:
-        caption = (
-            f"<p><strong>{title_clean}</strong></p>"
-            f"<p>{item['summary']}</p>"
-            f'<p><a href="{utm_link}">Read the full guide on Nomad Utilities &rarr;</a></p>'
-        )
         res = client.create_photo(
-            blog,
-            state=POST_STATE,
-            tags=tags,
-            caption=caption,
-            link=utm_link,
-            source=pin_url,
+            blog, state=POST_STATE, tags=tags, caption=caption, link=utm_link, source=pin_url
+        )
+    elif local_imgs:
+        chosen = random.choice(local_imgs)
+        res = client.create_photo(
+            blog, state=POST_STATE, tags=tags, caption=caption, link=utm_link, data=chosen
         )
     else:
         res = client.create_link(
-            blog,
-            state=POST_STATE,
-            title=title_clean,
-            url=utm_link,
-            description=item["summary"],
-            tags=tags,
+            blog, state=POST_STATE, title=title_clean, url=utm_link, description=item["summary"], tags=tags
         )
 
     if isinstance(res, dict) and res.get("meta", {}).get("status", 200) >= 400:
