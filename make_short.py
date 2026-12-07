@@ -204,16 +204,16 @@ def render_video(broll_list, pin_path, copy_data, duration, out_file="output.mp4
     d2 = round(duration * 0.40, 2)
     d3 = round(duration - d1 - d2, 2)
 
-    hook_png = make_text_overlay(textwrap.wrap(copy_data["hook"], width=22)[:5], "hook.png", font_size=54, y_center=960)
-    fact_y = 1560 if pin_path else 960
-    fact_size = 38 if pin_path else 46
-    fact_png = make_text_overlay(textwrap.wrap(copy_data["fact"], width=28)[:5], "fact.png", font_size=fact_size, y_center=fact_y, box_alpha=210)
+hook_png = make_text_overlay(textwrap.wrap(copy_data["hook"], width=24)[:4], "hook.png", font_size=46, y_center=1360)
+    fact_y = 1560 if pin_path else 1360
+    fact_size = 36 if pin_path else 40
+    fact_png = make_text_overlay(textwrap.wrap(copy_data["fact"], width=30)[:5], "fact.png", font_size=fact_size, y_center=fact_y, box_alpha=175)
     cta_png = make_text_overlay(
         ["Full guide at", "nomadutilities.com", "", "Verify before you travel"],
         "cta.png",
-        font_size=48,
+        font_size=42,
         text_color=(45, 212, 191, 255),
-        y_center=960,
+        y_center=1360,
     )
 
     if pin_path:
