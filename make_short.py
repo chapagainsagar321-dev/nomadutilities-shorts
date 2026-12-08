@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 FEED_URL = "https://nomadutilities.com/feed.xml"
 POSTED_FILE = "posted.json"
-PRIVACY_STATUS = "public"  # Change to "public" after your first test!
+PRIVACY_STATUS = "public"
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
@@ -76,7 +76,8 @@ def fetch_newest_unposted(posted_urls):
 
 
 def fetch_pin_image(page_url, out_path="pin.jpg"):
-    path = urlparse(page_url).path.strip("/")
+    clean_page_url = page_url.split("?")[0]
+    path = urlparse(clean_page_url).path.strip("/")
     pin_url = f"https://nomadutilities.com/images/pins/{path}.jpg"
     r = requests.get(pin_url, timeout=20)
     if r.status_code == 200 and len(r.content) > 5000:
@@ -119,10 +120,11 @@ def build_copy(item):
         f"Check current rules and fees before you travel, and get the full guide on nomadutilities.com."
     )
 
+    clean_link = item["link"].split("?")[0]
     yt_description = (
         f"{fact}\n\n"
         f"Always verify current requirements and fees before you book.\n\n"
-        f"Full guide: {item['link']}?utm_source=youtube&utm_medium=shorts\n\n"
+        f"Full guide: {clean_link}?utm_source=youtube&utm_medium=shorts\n\n"
         f"Made with AI-generated footage.\n\n"
         f"#DigitalNomad #RemoteWork #NomadLife #TravelTools #Shorts"
     )
@@ -204,7 +206,7 @@ def render_video(broll_list, pin_path, copy_data, duration, out_file="output.mp4
     d2 = round(duration * 0.40, 2)
     d3 = round(duration - d1 - d2, 2)
 
-hook_png = make_text_overlay(textwrap.wrap(copy_data["hook"], width=24)[:4], "hook.png", font_size=46, y_center=1360)
+    hook_png = make_text_overlay(textwrap.wrap(copy_data["hook"], width=24)[:4], "hook.png", font_size=46, y_center=1360)
     fact_y = 1560 if pin_path else 1360
     fact_size = 36 if pin_path else 40
     fact_png = make_text_overlay(textwrap.wrap(copy_data["fact"], width=30)[:5], "fact.png", font_size=fact_size, y_center=fact_y, box_alpha=175)
@@ -272,7 +274,7 @@ def upload_to_youtube(video_file, copy_data):
             "title": copy_data["yt_title"],
             "description": copy_data["yt_description"],
             "tags": copy_data["tags"],
-            "categoryId": "19",  # Travel & Events
+            "categoryId": "19",
         },
         "status": {
             "privacyStatus": PRIVACY_STATUS,
