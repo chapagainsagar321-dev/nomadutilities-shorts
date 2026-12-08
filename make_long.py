@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 FEED_URL = "https://nomadutilities.com/feed.xml"
 POSTED_FILE = "posted_long.json"
-PRIVACY_STATUS = "unlisted"  # Switch to "public" after checking your first test!
+PRIVACY_STATUS = "public"  # Switch to "public" after checking your first test!
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_REG_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
