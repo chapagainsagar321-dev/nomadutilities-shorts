@@ -1,0 +1,8 @@
+pillow
+requests
+beautifulsoup4
+edge-tts
+gtts
+google-api-python-client
+google-auth
+google-auth-oauthlib
