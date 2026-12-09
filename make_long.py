@@ -185,7 +185,7 @@ def youtube_body(title, item, chap):
 
 
 def main():
-    youtube = None if vk.DRY_RUN else vk.youtube_client()
+    youtube = vk.youtube_client() if os.environ.get("YT_REFRESH_TOKEN") or not vk.DRY_RUN else None
     posted = vk.load_json(POSTED_FILE, [])
     item = vk.choose_item(vk.fetch_feed(FEED_URL), posted, "long", BRAND_WORDS)
     print("Selected page for 16:9 video:", item["title"], item["link"])

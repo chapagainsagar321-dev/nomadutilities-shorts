@@ -677,7 +677,26 @@ def youtube_client():
     )
     # Fail before spending minutes on rendering if the token was revoked or expired.
     creds.refresh(Request())
-    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    describe_account(youtube, creds.token)
+    return youtube
+
+
+def describe_account(youtube, access_token):
+    """Log which permissions the token has and, when it may read it, which channel it signs in as."""
+    try:
+        info = requests.get("https://oauth2.googleapis.com/tokeninfo",
+                            params={"access_token": access_token}, timeout=20).json()
+        print("YouTube token OK. Granted scopes:", info.get("scope", "unknown"))
+    except Exception as e:
+        print("Could not read token scopes:", e)
+    try:
+        res = youtube.channels().list(part="snippet", mine=True).execute()
+        for ch in res.get("items", []):
+            print(f"Signed in as channel: {ch['snippet']['title']} ({ch['id']})")
+    except Exception as e:
+        print("Channel name not readable with an upload-only token; the upload log will show it.",
+              str(e)[:120])
 
 
 def upload(youtube, video_file, body, thumbnail=None):
@@ -689,7 +708,8 @@ def upload(youtube, video_file, body, thumbnail=None):
     while response is None:
         _, response = req.next_chunk()
     vid = response["id"]
-    print("Uploaded video ID:", vid)
+    snip = response.get("snippet", {})
+    print("Uploaded video ID:", vid, "to channel:", snip.get("channelTitle"), snip.get("channelId"))
     if thumbnail:
         try:
             youtube.thumbnails().set(videoId=vid, media_body=MediaFileUpload(thumbnail, mimetype="image/jpeg")).execute()

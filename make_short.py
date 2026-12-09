@@ -1,4 +1,5 @@
 """Build and upload a vertical Short for the newest unposted article."""
+import os
 import re
 from urllib.parse import urlparse
 
@@ -71,7 +72,7 @@ def build_copy(item):
 
 
 def main():
-    youtube = None if vk.DRY_RUN else vk.youtube_client()
+    youtube = vk.youtube_client() if os.environ.get("YT_REFRESH_TOKEN") or not vk.DRY_RUN else None
     posted = vk.load_json(POSTED_FILE, [])
     item = vk.choose_item(vk.fetch_feed(FEED_URL), posted, "short", BRAND_WORDS)
     print("Selected page:", item["title"], item["link"])
