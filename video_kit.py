@@ -22,6 +22,8 @@ BUILD_DIR = "build"
 FPS = 30
 FADE = 0.5  # seconds of crossfade between b-roll segments
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
+# Test upload: real upload, but private, marked [Test], and not written to the logs.
+TEST_UPLOAD = os.environ.get("TEST_UPLOAD", "").lower() in ("1", "true", "yes")
 OFFLINE_TTS = os.environ.get("OFFLINE_TTS", "").lower() in ("1", "true", "yes")
 TOPIC_LOG = "topic_log.json"
 TOPIC_WINDOW_DAYS = 7
@@ -702,6 +704,11 @@ def describe_account(youtube, access_token):
 def upload(youtube, video_file, body, thumbnail=None):
     from googleapiclient.http import MediaFileUpload
 
+    if TEST_UPLOAD:
+        body = json.loads(json.dumps(body))
+        body["status"]["privacyStatus"] = "private"
+        body["snippet"]["title"] = ("[Test] " + body["snippet"]["title"])[:100]
+        print("TEST_UPLOAD: uploading as a private test video")
     media = MediaFileUpload(video_file, mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
     req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None

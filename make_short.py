@@ -117,6 +117,9 @@ def main():
         print("DRY_RUN: skipping upload and logs")
         return
     vk.upload(youtube, out, copy["body"])
+    if vk.TEST_UPLOAD:
+        print("TEST_UPLOAD: not recording this video in the logs")
+        return
     posted.append(item["link"])
     vk.save_json(POSTED_FILE, posted)
     vk.record_topic(item, "short")
