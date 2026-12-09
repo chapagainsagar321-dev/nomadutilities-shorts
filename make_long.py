@@ -45,7 +45,7 @@ def _section_text(head, stop, scope):
         if scope is not None and scope not in el.parents:
             break
         if el.name in ("p", "li", "dd") and not el.find(["p", "li"]):
-            txt = vk.clean_text(el.get_text())
+            txt = re.sub(r"^\d{1,2}[.)]?\s+", "", vk.clean_text(el.get_text(" ")))
             if len(txt) > 25:
                 parts.append(txt if txt[-1] in ".!?" else txt + ".")
         if len(" ".join(parts)) > SECTION_CHARS:
@@ -78,6 +78,24 @@ def extract_sections(page_url, fallback_summary):
                 sections = found
             if len(sections) >= 3:
                 break
+        if len(sections) < 3 and main:
+            # Tool pages often keep their content in FAQ accordions (details/summary or dt/dd).
+            before = len(sections)
+            for q in main.find_all(["summary", "dt"]):
+                question = vk.clean_text(q.get_text(" "))
+                if q.name == "summary" and q.parent is not None:
+                    answer = vk.clean_text(q.parent.get_text(" ")).replace(question, "", 1)
+                else:
+                    dd = q.find_next_sibling("dd")
+                    answer = vk.clean_text(dd.get_text(" ")) if dd else ""
+                if len(question) > 8 and len(answer) > 40 and all(question != x["heading"] for x in sections):
+                    sections.append({"heading": question, "body": vk.trim_to_sentences(answer, SECTION_CHARS)})
+                if len(sections) == MAX_SECTIONS:
+                    break
+            if len(sections) > before:
+                # The questions replace a catch-all FAQ heading that would repeat their answers.
+                sections = [x for x in sections if "frequently asked" not in x["heading"].lower()] or sections
+            print(f"Page outline: {len(sections)} sections after FAQ items")
     except Exception as e:
         print("Page parse fallback:", e)
     if not sections:
@@ -87,13 +105,20 @@ def extract_sections(page_url, fallback_summary):
     return sections
 
 
+def clean_title(raw):
+    """Drop the brand suffix and any trailing ' | Category' part."""
+    title = raw.replace(TITLE_SUFFIX, "").strip()
+    head = title.split(" | ")[0].strip()
+    return head if len(head) >= 15 else title
+
+
 def key_line(text):
     first = (vk.sentences(text) or [text])[0]
     return first
 
 
 def build_slides(item, sections):
-    title = item["title"].replace(TITLE_SUFFIX, "").strip()
+    title = clean_title(item["title"])
     summary = vk.trim_to_sentences(item["summary"], 260)
     slides = [{"label": INTRO_LABEL, "heading": title, "key": key_line(summary),
                "spoken": f"{title}. {summary}", "chapter": "Intro"}]

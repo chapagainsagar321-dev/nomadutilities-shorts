@@ -43,6 +43,8 @@ def fetch_pin_image(page_url):
 
 def build_copy(item):
     title = item["title"].replace(TITLE_SUFFIX, "").strip()
+    if len(title.split(" | ")[0].strip()) >= 15:
+        title = title.split(" | ")[0].strip()
     facts = [s for s in vk.sentences(item["summary"]) if len(s) > 20]
     fact = facts[0] if facts else item["summary"][:180]
     if len(fact) > 180:
