@@ -1,6 +1,6 @@
+import html
 import json
 import os
-import random
 import re
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
@@ -11,7 +11,8 @@ from bs4 import BeautifulSoup
 
 FEED_URL = "https://nomadutilities.com/feed.xml"
 POSTED_FILE = "posted_tumblr.json"
-POST_STATE = "published"  # Switch to "published" after checking your first draft!
+POST_STATE = "published"
+TITLE_SUFFIX = " | Nomad Utilities"
 
 
 def load_posted():
@@ -32,10 +33,45 @@ def clean_text(raw):
 
 
 def clean_url(url):
-    return (url or "").split("?")[0].strip()
+    """Drop tracking parameters (the feed links carry Pinterest UTM tags)."""
+    return (url or "").split("#")[0].split("?")[0].strip()
+
+
+def url_key(url):
+    return clean_url(url).rstrip("/")
+
+
+def clean_title(title):
+    """Remove the brand suffix and the feed's category tag (e.g. " | Travel power")."""
+    title = (title or "").replace(TITLE_SUFFIX, "").strip()
+    head = title.split(" | ")[0].strip()
+    return head if len(head) >= 15 else title
+
+
+def build_tags(item):
+    """Tags that match the page: brand tags, tags from the page type, and the topic itself."""
+    parts = [p for p in urlparse(item["link"]).path.strip("/").split("/") if p]
+    text = (item["title"] + " " + item["link"]).lower()
+    tags = ["digital nomad", "nomad utilities"]
+    section = parts[0] if parts else ""
+    if section == "portable-power":
+        tags += ["portable power", "power station", "off grid"]
+    elif section == "tools":
+        tags += ["travel tech", "remote work"]
+    else:
+        tags += ["remote work", "travel tools"]
+    if "esim" in text or "sim" in parts:
+        tags.append("esim")
+    if "vpn" in text:
+        tags.append("vpn")
+    topic = re.split(r"[:|(]", clean_title(item["title"]))[0].strip().lower()
+    if 3 <= len(topic) <= 40:
+        tags.append(topic.replace(",", ""))
+    return list(dict.fromkeys(tags))[:10]
 
 
 def fetch_newest_unposted(posted_urls):
+    posted_urls = {url_key(u) for u in posted_urls}
     resp = requests.get(FEED_URL, timeout=30)
     resp.raise_for_status()
     root = ET.fromstring(resp.content)
@@ -45,7 +81,7 @@ def fetch_newest_unposted(posted_urls):
         title = clean_text(item.findtext("title"))
         link = clean_url(item.findtext("link"))
         summary = clean_text(item.findtext("description"))
-        if link and link not in posted_urls:
+        if link and url_key(link) not in posted_urls:
             items.append({"title": title, "link": link, "summary": summary})
 
     if not items:
@@ -58,7 +94,7 @@ def fetch_newest_unposted(posted_urls):
                 entry.findtext("atom:summary", default="", namespaces=ns)
                 or entry.findtext("atom:content", default="", namespaces=ns)
             )
-            if link and link not in posted_urls:
+            if link and url_key(link) not in posted_urls:
                 items.append({"title": title, "link": link, "summary": summary})
 
     if not items:
@@ -103,32 +139,28 @@ def post_to_tumblr(item):
     raw_blog = os.environ["TUMBLR_BLOG"].strip()
     blog = urlparse(raw_blog).netloc or raw_blog.strip("/")
     blog_short = blog.replace(".tumblr.com", "")
-    if available and blog_short not in available:
-        blog = available[0]
-        print("Using matched blog:", blog)
+    if blog_short not in available:
+        raise RuntimeError(f"Blog {blog_short!r} is not on this Tumblr account {available}; "
+                           "check the TUMBLR_BLOG secret. Not posting to a different blog.")
 
-    title_clean = item["title"].replace(" | Nomad Utilities", "").strip()
-    utm_link = f"{item['link']}?utm_source=tumblr&utm_medium=social"
-    tags = ["digital nomad", "remote work", "expat", "travel tools", "nomad utilities"]
+    title_clean = clean_title(item["title"])
+    utm_link = f"{clean_url(item['link'])}?utm_source=tumblr&utm_medium=social"
+    tags = build_tags(item)
 
-    pin_url = get_pin_url(item["link"])
-    local_imgs = [f for f in os.listdir(".") if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+    pin_url = get_pin_url(clean_url(item["link"]))
     caption = (
-        f"<p><strong>{title_clean}</strong></p>"
-        f"<p>{item['summary']}</p>"
-        f'<p><a href="{utm_link}">Read the full guide on Nomad Utilities &rarr;</a></p>'
+        f"<p><strong>{html.escape(title_clean)}</strong></p>"
+        f"<p>{html.escape(item['summary'])}</p>"
+        f'<p><a href="{html.escape(utm_link)}">Read the full guide on Nomad Utilities &rarr;</a></p>'
     )
+    print("Title:", title_clean, "| tags:", tags, "| image:", pin_url)
 
     if pin_url:
         res = client.create_photo(
             blog, state=POST_STATE, tags=tags, caption=caption, link=utm_link, source=pin_url
         )
-    elif local_imgs:
-        chosen = random.choice(local_imgs)
-        res = client.create_photo(
-            blog, state=POST_STATE, tags=tags, caption=caption, link=utm_link, data=chosen
-        )
     else:
+        # No article image: post a link card rather than an unrelated stock picture.
         res = client.create_link(
             blog, state=POST_STATE, title=title_clean, url=utm_link, description=item["summary"], tags=tags
         )
