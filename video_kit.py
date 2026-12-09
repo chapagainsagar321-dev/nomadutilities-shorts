@@ -697,3 +697,27 @@ def upload(youtube, video_file, body, thumbnail=None):
         except Exception as e:  # unverified channels can't set thumbnails; the upload still counts
             print("Thumbnail not set (channel may need phone verification):", e)
     return vid
+
+
+def preview_sheet(video, out="preview_sheet.jpg", count=8):
+    """Contact sheet of frames across the video, for checking dry runs."""
+    dur = audio_duration(video)
+    w, h, _ = probe(video)
+    tw = 480 if w > h else 270
+    th = int(tw * h / w)
+    cols = 4
+    sheet = Image.new("RGB", (tw * cols, th * ((count + cols - 1) // cols)), "black")
+    for i in range(count):
+        t = dur * (i + 0.5) / count
+        frame = build_path(f"preview_{i}.png")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", video,
+                        "-frames:v", "1", "-vf", f"scale={tw}:{th}", frame], check=True)
+        sheet.paste(Image.open(frame), ((i % cols) * tw, (i // cols) * th))
+    sheet.save(out, quality=80)
+    if os.environ.get("PRINT_PREVIEW"):
+        import base64
+        with open(out, "rb") as f:
+            print("PREVIEW_B64_BEGIN")
+            print(base64.b64encode(f.read()).decode())
+            print("PREVIEW_B64_END")
+    return out

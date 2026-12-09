@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 25
     env:
       DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+      PRINT_PREVIEW: ${{ inputs.dry_run && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,6 +55,7 @@ jobs:
           name: short-preview
           path: |
             output.mp4
+            preview_sheet.jpg
           retention-days: 3
 
       - name: Save posted log

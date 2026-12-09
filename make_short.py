@@ -110,6 +110,7 @@ def main():
     print(f"Short length: {total:.1f}s")
     print("Title:", copy["body"]["snippet"]["title"])
     if vk.DRY_RUN:
+        vk.preview_sheet(out)
         print("DRY_RUN: skipping upload and logs")
         return
     vk.upload(youtube, out, copy["body"])

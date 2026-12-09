@@ -37,33 +37,53 @@ MIN_CHAPTER = 10.5      # YouTube ignores chapters shorter than 10 seconds
 SKIP_HEADINGS = ["related", "table of contents", "faq", "comment", "share", "newsletter", "about the author"]
 
 
+def _section_text(head, stop, scope):
+    parts = []
+    for el in head.find_all_next(True):
+        if el.name in stop:
+            break
+        if scope is not None and scope not in el.parents:
+            break
+        if el.name in ("p", "li", "dd") and not el.find(["p", "li"]):
+            txt = vk.clean_text(el.get_text())
+            if len(txt) > 25:
+                parts.append(txt if txt[-1] in ".!?" else txt + ".")
+        if len(" ".join(parts)) > SECTION_CHARS:
+            break
+    return " ".join(parts)
+
+
 def extract_sections(page_url, fallback_summary):
+    """Up to MAX_SECTIONS (heading, narration) pairs from the article.
+
+    Uses h2 sections; pages with too few h2s (tools, research files) fall back to h3s.
+    """
     sections = []
     try:
         soup = BeautifulSoup(vk.fetch_page(page_url), "html.parser")
         main = soup.find("main") or soup.find("article") or soup.body
-        for h2 in (main.find_all("h2") if main else []):
-            heading = vk.clean_text(h2.get_text())
-            if len(heading) < 5 or any(s in heading.lower() for s in SKIP_HEADINGS):
-                continue
-            parts = []
-            for sib in h2.find_next_siblings():
-                if sib.name in ("h1", "h2"):
+        for level, stop in (("h2", ("h1", "h2")), ("h3", ("h1", "h2", "h3"))):
+            found = []
+            for head in (main.find_all(level) if main else []):
+                heading = vk.clean_text(head.get_text())
+                if len(heading) < 5 or any(s in heading.lower() for s in SKIP_HEADINGS):
+                    continue
+                body = _section_text(head, stop, main)
+                if len(body) > 60:
+                    found.append({"heading": heading, "body": vk.trim_to_sentences(body, SECTION_CHARS)})
+                if len(found) == MAX_SECTIONS:
                     break
-                for el in ([sib] if sib.name in ("p", "li") else sib.find_all(["p", "li"])):
-                    txt = vk.clean_text(el.get_text())
-                    if len(txt) > 25:
-                        parts.append(txt if txt[-1] in ".!?" else txt + ".")
-                if len(" ".join(parts)) > SECTION_CHARS:
-                    break
-            if parts:
-                sections.append({"heading": heading, "body": vk.trim_to_sentences(" ".join(parts), SECTION_CHARS)})
-            if len(sections) == MAX_SECTIONS:
+            print(f"Page outline: {len(found)} usable {level} sections")
+            if len(found) > len(sections):
+                sections = found
+            if len(sections) >= 3:
                 break
     except Exception as e:
         print("Page parse fallback:", e)
     if not sections:
         sections = [{"heading": "Key Takeaway", "body": vk.trim_to_sentences(fallback_summary, SECTION_CHARS)}]
+    for sec in sections:
+        print("  section:", sec["heading"])
     return sections
 
 
@@ -165,6 +185,7 @@ def main():
     print("Title:", body["snippet"]["title"])
     print(body["snippet"]["description"])
     if vk.DRY_RUN:
+        vk.preview_sheet(out)
         print("DRY_RUN: skipping upload and logs")
         return
     vk.upload(youtube, out, body, thumbnail=thumb)
