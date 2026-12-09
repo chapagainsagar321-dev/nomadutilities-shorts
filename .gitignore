@@ -1,0 +1,5 @@
+build/
+output*.mp4
+thumbnail_long.jpg
+__pycache__/
+preview_sheet.jpg
