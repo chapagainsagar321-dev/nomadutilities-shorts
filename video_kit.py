@@ -22,6 +22,8 @@ BUILD_DIR = "build"
 FPS = 30
 FADE = 0.5  # seconds of crossfade between b-roll segments
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
+# Test upload: real upload, but private, marked [Test], and not written to the logs.
+TEST_UPLOAD = os.environ.get("TEST_UPLOAD", "").lower() in ("1", "true", "yes")
 OFFLINE_TTS = os.environ.get("OFFLINE_TTS", "").lower() in ("1", "true", "yes")
 TOPIC_LOG = "topic_log.json"
 TOPIC_WINDOW_DAYS = 7
@@ -677,19 +679,44 @@ def youtube_client():
     )
     # Fail before spending minutes on rendering if the token was revoked or expired.
     creds.refresh(Request())
-    return build("youtube", "v3", credentials=creds, cache_discovery=False)
+    youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    describe_account(youtube, creds.token)
+    return youtube
+
+
+def describe_account(youtube, access_token):
+    """Log which permissions the token has and, when it may read it, which channel it signs in as."""
+    try:
+        info = requests.get("https://oauth2.googleapis.com/tokeninfo",
+                            params={"access_token": access_token}, timeout=20).json()
+        print("YouTube token OK. Granted scopes:", info.get("scope", "unknown"))
+    except Exception as e:
+        print("Could not read token scopes:", e)
+    try:
+        res = youtube.channels().list(part="snippet", mine=True).execute()
+        for ch in res.get("items", []):
+            print(f"Signed in as channel: {ch['snippet']['title']} ({ch['id']})")
+    except Exception as e:
+        print("Channel name not readable with an upload-only token; the upload log will show it.",
+              str(e)[:120])
 
 
 def upload(youtube, video_file, body, thumbnail=None):
     from googleapiclient.http import MediaFileUpload
 
+    if TEST_UPLOAD:
+        body = json.loads(json.dumps(body))
+        body["status"]["privacyStatus"] = "private"
+        body["snippet"]["title"] = ("[Test] " + body["snippet"]["title"])[:100]
+        print("TEST_UPLOAD: uploading as a private test video")
     media = MediaFileUpload(video_file, mimetype="video/mp4", resumable=True, chunksize=8 * 1024 * 1024)
     req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None
     while response is None:
         _, response = req.next_chunk()
     vid = response["id"]
-    print("Uploaded video ID:", vid)
+    snip = response.get("snippet", {})
+    print("Uploaded video ID:", vid, "to channel:", snip.get("channelTitle"), snip.get("channelId"))
     if thumbnail:
         try:
             youtube.thumbnails().set(videoId=vid, media_body=MediaFileUpload(thumbnail, mimetype="image/jpeg")).execute()

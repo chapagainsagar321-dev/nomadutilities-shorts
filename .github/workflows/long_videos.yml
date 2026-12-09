@@ -7,6 +7,10 @@ on:
         description: "Render only: skip the YouTube upload and attach the video to this run"
         type: boolean
         default: false
+      test_upload:
+        description: "Upload as a PRIVATE [Test] video and don't log it (checks which channel the token posts to)"
+        type: boolean
+        default: false
   schedule:
     - cron: "30 12 * * 2,4"  # Tue & Thu at 12:30 UTC
 
@@ -25,6 +29,7 @@ jobs:
     env:
       DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
       PRINT_PREVIEW: ${{ inputs.dry_run && '1' || '' }}
+      TEST_UPLOAD: ${{ inputs.test_upload && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +65,7 @@ jobs:
           retention-days: 3
 
       - name: Save posted log
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && !inputs.test_upload }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
