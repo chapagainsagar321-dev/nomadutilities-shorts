@@ -136,7 +136,7 @@ def post_to_tumblr(item):
     available = [b["name"] for b in info.get("user", {}).get("blogs", [])]
     print("Available Tumblr blogs on this account:", available)
 
-    raw_blog = os.environ["TUMBLR_BLOG"].strip()
+    raw_blog = os.environ.get("TUMBLR_BLOG", "").strip() or "nomadutilities"  # secret may be unset
     blog = urlparse(raw_blog).netloc or raw_blog.strip("/")
     blog_short = blog.replace(".tumblr.com", "")
     if blog_short not in available:
