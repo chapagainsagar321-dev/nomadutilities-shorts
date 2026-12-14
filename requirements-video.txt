@@ -1,7 +1,7 @@
 pillow
 requests
 beautifulsoup4
-edge-tts
+edge-tts>=7.0
 gtts
 google-api-python-client
 google-auth
