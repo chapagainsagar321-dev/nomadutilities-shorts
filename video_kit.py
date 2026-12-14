@@ -31,7 +31,7 @@ TOPIC_WINDOW_DAYS = 7
 MEDIA_DIRS = [".", "broll", "images", ".github/workflows"]
 VIDEO_EXT = (".mp4", ".mov", ".m4v", ".webm")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
-SKIP_PREFIXES = ("output", "slide_", "thumb", "card_", "voice", "seg_", "pin")
+SKIP_PREFIXES = ("output", "slide_", "thumb", "card_", "voice", "seg_", "pin", "preview")
 
 
 def build_path(name):
@@ -222,39 +222,46 @@ def lower_third_9x16(label, heading, sub, accent, out, heading_size=66, sub_size
     return out
 
 
-def make_thumbnail(bg_path, title, label, accent, out):
-    """1280x720 thumbnail: photo, left-side shade, big title."""
+def make_thumbnail(bg_path, main, label, accent, out, sub=None):
+    """1280x720 thumbnail: photo, strong left-side shade, a short hook in very
+    large type (readable at phone size), an accent sub-line and a brand chip."""
     W, H = 1280, 720
     bg = Image.open(bg_path).convert("RGB")
     r = max(W / bg.width, H / bg.height)
     bg = bg.resize((int(bg.width * r) + 1, int(bg.height * r) + 1), Image.LANCZOS)
     left, top = (bg.width - W) // 2, (bg.height - H) // 2
     img = bg.crop((left, top, left + W, top + H)).convert("RGBA")
-    gw = 900
+    gw = 1000
     g = Image.new("L", (gw, 1))
     for xx in range(gw):
-        g.putpixel((xx, 0), int(225 * (1 - xx / (gw - 1)) ** 1.1))
+        g.putpixel((xx, 0), int(240 * min(1.0, 1.35 * (1 - xx / (gw - 1))) ** 1.2))
     shade = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     shade.paste(Image.new("RGBA", (gw, H), (5, 8, 16, 255)), (0, 0), g.resize((gw, H)))
     img = Image.alpha_composite(img, shade)
     text = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(text)
-    size = 84
-    while size > 52:
+    max_w = 800
+    size = 132
+    while size > 64:
         ft = font(FONT_BLACK, size)
-        lines = wrap_px(title, ft, 700, 4)
-        if not lines[-1].endswith("…") and len(lines) * size * 1.12 < 470:
+        lines = wrap_px(main, ft, max_w, 3)
+        if not lines[-1].endswith("…") and len(lines) * size * 1.06 < 430:
             break
         size -= 6
-    lh = int(size * 1.12)
-    y = (H - (len(lines) * lh + 70)) // 2
-    lf = font(FONT_BOLD, 28)
+    lh = int(size * 1.06)
+    fs = font(FONT_BOLD, 46)
+    s_lines = wrap_px(sub, fs, max_w, 1) if sub else []
+    block = 64 + len(lines) * lh + (20 + 56 if s_lines else 0)
+    y = (H - block) // 2
+    lf = font(FONT_BOLD, 26)
     lw = lf.getlength(label.upper())
-    d.rounded_rectangle([60, y, 60 + lw + 36, y + 46], radius=8, fill=accent)
-    d.text((78, y + 8), label.upper(), font=lf, fill=(5, 8, 16, 255))
-    y += 70
-    _draw_lines(text, 60, y, lines, ft, (255, 255, 255, 255), lh, stroke=3)
-    img = Image.alpha_composite(img, _shadow(text, radius=8))
+    d.rounded_rectangle([64, y, 64 + lw + 32, y + 42], radius=8, fill=accent)
+    d.text((80, y + 7), label.upper(), font=lf, fill=(5, 8, 16, 255))
+    y += 64
+    y = _draw_lines(text, 60, y, lines, ft, (255, 255, 255, 255), lh, stroke=4)
+    if s_lines:
+        _draw_lines(text, 64, y + 20, s_lines, fs, accent, 56, stroke=2)
+    img = Image.alpha_composite(img, _shadow(text, radius=10, alpha=0.95))
     img = Image.alpha_composite(img, text).convert("RGB")
     img.save(out, quality=92)
     return out
@@ -316,7 +323,7 @@ def find_media():
 def _segment_filter(m, W, H, L, move):
     """ffmpeg filter that turns one media item into a W x H segment of L seconds."""
     target_portrait = H > W
-    same_shape = m["portrait"] == target_portrait
+    same_shape = m["portrait"] == target_portrait or m.get("crop")
     frames = int(round(L * FPS))
     if m["kind"] == "still":
         if m.get("fit"):
@@ -381,7 +388,7 @@ def plan_broll(media, part_ends, W, H, fixed=None, min_len=4.5, max_len=7.0):
     """
     fixed = fixed or {}
     target_portrait = H > W
-    native = [m for m in media if m["portrait"] == target_portrait or m["kind"] == "still"]
+    native = [m for m in media if m["portrait"] == target_portrait or m["kind"] == "still" or m.get("crop")]
     other = [m for m in media if m not in native]
     decks = {"n": [], "o": []}
     plan, end, last, i = [], 0.0, None, 0
@@ -429,7 +436,7 @@ def xfade_chain(n_inputs, durations, first_index=0, label="bg"):
     return "".join(parts), acc
 
 
-def compose_video(segments, overlays, audio_path, total, W, H, out, music=None):
+def compose_video(segments, overlays, audio_path, total, W, H, out, music=None, captions=None):
     """Crossfade the b-roll segments, fade each text overlay in and out at its
     time, add the narration (plus optional quiet music) normalised to -14 LUFS.
 
@@ -447,8 +454,10 @@ def compose_video(segments, overlays, audio_path, total, W, H, out, music=None):
         inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{dur:.3f}", "-i", png]
         idx = n + k
         fd = min(0.35, dur / 4)
+        # A card that starts the video is fully visible on the first frame (no fade-in).
+        fade_in = f"fade=t=in:st=0:d={fd}:alpha=1," if t0 > 0.05 else ""
         filt.append(
-            f"[{idx}:v]format=rgba,fade=t=in:st=0:d={fd}:alpha=1,"
+            f"[{idx}:v]format=rgba,{fade_in}"
             f"fade=t=out:st={dur - fd:.3f}:d={fd}:alpha=1,setpts=PTS-STARTPTS+{t0:.3f}/TB[o{k}];"
             f"{cur}[o{k}]overlay=0:0:eof_action=pass:format=auto[v{k}];")
         cur = f"[v{k}]"
@@ -456,12 +465,20 @@ def compose_video(segments, overlays, audio_path, total, W, H, out, music=None):
     inputs += ["-i", audio_path]
     if music:
         inputs += ["-stream_loop", "-1", "-i", music]
+        # Music sits low and ducks further while the voice speaks (sidechain compression).
         filt.append(
-            f"[{a_idx + 1}:a]volume=0.09,afade=t=in:d=1.5,afade=t=out:st={max(0, total - 2.5):.3f}:d=2.5[m];"
-            f"[{a_idx}:a][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix];"
+            f"[{a_idx}:a]aformat=channel_layouts=stereo,asplit=2[nar][key];"
+            f"[{a_idx + 1}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.22,"
+            f"afade=t=in:d=1.0,afade=t=out:st={max(0, total - 2.5):.3f}:d=2.5[m0];"
+            f"[m0][key]sidechaincompress=threshold=0.015:ratio=8:attack=15:release=350[m];"
+            f"[nar][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix];"
             f"[mix]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[aout];")
     else:
         filt.append(f"[{a_idx}:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100[aout];")
+    if captions:
+        fonts = os.path.dirname(FONT_BLACK)
+        filt.append(f"{cur}ass=filename={captions}:fontsdir={fonts}[vcap];")
+        cur = "[vcap]"
     filt.append(f"{cur}format=yuv420p[vout]")
     run(["ffmpeg", "-loglevel", "error", "-y", *inputs,
          "-filter_complex", "".join(filt), "-map", "[vout]", "-map", "[aout]",
@@ -491,9 +508,25 @@ def pick_music():
 VOICES = ["en-US-AndrewNeural", "en-US-GuyNeural", "en-US-AriaNeural"]
 
 
-def _edge_tts(text, voice, path):
-    subprocess.run(["edge-tts", "--voice", voice, "--text", text, "--write-media", path],
-                   check=True, timeout=120)
+def _edge_tts(text, voice, path, rate="+0%"):
+    """Synthesise with edge-tts and save word timings next to the audio (for captions)."""
+    import asyncio
+    import edge_tts
+
+    async def go():
+        comm = edge_tts.Communicate(text, voice, rate=rate, boundary="WordBoundary")
+        words = []
+        with open(path, "wb") as f:
+            async for chunk in comm.stream():
+                if chunk["type"] == "audio":
+                    f.write(chunk["data"])
+                elif chunk["type"] == "WordBoundary":
+                    t0 = chunk["offset"] / 1e7
+                    words.append([round(t0, 3), round(t0 + chunk["duration"] / 1e7, 3), chunk["text"]])
+        return words
+
+    words = asyncio.run(asyncio.wait_for(go(), timeout=120))
+    save_json(path + ".words.json", words)
 
 
 def _offline_tts(text, path):
@@ -503,13 +536,43 @@ def _offline_tts(text, path):
                     "anullsrc=r=24000:cl=mono", "-t", f"{secs:.2f}", "-q:a", "9", path], check=True)
 
 
-def synth_voices(texts, prefix="voice"):
+KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+
+
+def _kokoro(texts, paths, voice="am_michael"):
+    """Open-source neural voice (Kokoro-82M, Apache-2.0) on CPU, used only if the
+    edge-tts service fails. Installed and downloaded on demand (~120 MB)."""
+    import sys
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "kokoro-onnx", "soundfile"], check=True)
+    files = {}
+    for name in ("kokoro-v1.0.int8.onnx", "voices-v1.0.bin"):
+        files[name] = build_path(name)
+        if not os.path.exists(files[name]):
+            with requests.get(KOKORO_URL + name, timeout=300, stream=True) as r:
+                r.raise_for_status()
+                with open(files[name], "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+    import soundfile as sf
+    from kokoro_onnx import Kokoro
+    k = Kokoro(files["kokoro-v1.0.int8.onnx"], files["voices-v1.0.bin"])
+    for t, p in zip(texts, paths):
+        samples, sr = k.create(t, voice=voice, speed=1.0, lang="en-us")
+        wav = p + ".wav"
+        sf.write(wav, samples, sr)
+        run(["ffmpeg", "-loglevel", "error", "-y", "-i", wav, "-b:a", "128k", p])
+
+
+def synth_voices(texts, prefix="voice", rate="+0%"):
     """Narrate every text with ONE voice so it never changes mid-video.
 
     If a voice keeps failing, the whole set is redone with the next voice.
     gTTS is the last resort, again for the whole set.
     """
     paths = [build_path(f"{prefix}_{i}.mp3") for i in range(len(texts))]
+    for p in paths:
+        if os.path.exists(p + ".words.json"):
+            os.remove(p + ".words.json")
     if OFFLINE_TTS:
         for t, p in zip(texts, paths):
             _offline_tts(t, p)
@@ -519,10 +582,10 @@ def synth_voices(texts, prefix="voice"):
             for t, p in zip(texts, paths):
                 for attempt in range(3):
                     try:
-                        _edge_tts(t, voice, p)
+                        _edge_tts(t, voice, p, rate)
                         if os.path.getsize(p) > 1000:
                             break
-                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    except Exception:
                         if attempt == 2:
                             raise
                     time.sleep(3 * (attempt + 1))
@@ -532,6 +595,12 @@ def synth_voices(texts, prefix="voice"):
             return paths, voice
         except Exception as e:
             print(f"Voice {voice} failed ({e}); redoing all slides with the next voice")
+    try:
+        _kokoro(texts, paths)
+        print("Narration voice: Kokoro (open-source fallback)")
+        return paths, "kokoro"
+    except Exception as e:
+        print("Kokoro fallback failed:", str(e)[:200])
     from gtts import gTTS
     for t, p in zip(texts, paths):
         gTTS(text=t, lang="en").save(p)
@@ -552,6 +621,82 @@ def build_narration(paths, durations, out):
     return out
 
 
+# ------------------------------------------------------------ captions --
+
+def word_times(text, audio_path):
+    """[(start, end, word)] for one narrated part. Uses edge-tts word timings
+    when present, otherwise spreads the words over the audio by length."""
+    words = load_json(audio_path + ".words.json", None)
+    if words:
+        return [tuple(w) for w in words]
+    toks = text.split()
+    dur = audio_duration(audio_path)
+    total = sum(len(t) + 1 for t in toks) or 1
+    out, t = [], 0.0
+    for tok in toks:
+        d = dur * (len(tok) + 1) / total
+        out.append((t, t + d, tok))
+        t += d
+    return out
+
+
+def _ass_time(t):
+    t = max(0.0, t)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def _ass_color(rgb):
+    r, g, b = rgb[:3]
+    return f"&H00{b:02X}{g:02X}{r:02X}"
+
+
+def write_captions(parts, out, W, H, accent, center_y, size=90, max_chars=16):
+    """Word-by-word captions as an ASS file: 1 to 3 words at a time, the word
+    being spoken in the accent colour, with a small pop as each group appears.
+
+    parts: list of (spoken_text, audio_path, start_seconds) to caption.
+    """
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Cap,Inter ExtraBold,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,7,3,5,60,60,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    hi = _ass_color(accent)
+    lines = []
+    for text, audio, start in parts:
+        words = word_times(text, audio)
+        groups, cur = [], []
+        for w in words:
+            cur.append(w)
+            chars = sum(len(x[2]) + 1 for x in cur)
+            if len(cur) == 3 or chars >= max_chars or w[2][-1:] in ".,;:?!":
+                groups.append(cur)
+                cur = []
+        if cur:
+            groups.append(cur)
+        for gi, g in enumerate(groups):
+            g_end = groups[gi + 1][0][0] if gi + 1 < len(groups) else g[-1][1] + 0.25
+            for wi, w in enumerate(g):
+                w_end = g[wi + 1][0] if wi + 1 < len(g) else g_end
+                txt = " ".join((f"{{\\c{hi}}}{x[2]}{{\\c&H00FFFFFF&}}" if k == wi else x[2])
+                               for k, x in enumerate(g))
+                pop = r"{\fscx112\fscy112\t(0,90,\fscx100\fscy100)}" if wi == 0 else ""
+                lines.append(f"Dialogue: 0,{_ass_time(start + w[0])},{_ass_time(start + w_end)},Cap,,0,0,0,,"
+                             f"{{\\pos({W // 2},{center_y})}}{pop}{txt}")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(head + "\n".join(lines) + "\n")
+    return out
+
+
 # ---------------------------------------------------------------- feed --
 
 def normalize_url(url):
@@ -563,16 +708,30 @@ def fetch_feed(feed_url):
     if os.environ.get("FEED_FILE"):
         with open(os.environ["FEED_FILE"], "rb") as f:
             content = f.read()
+        root = ET.fromstring(content)
     else:
-        resp = requests.get(feed_url, timeout=30)
-        resp.raise_for_status()
-        content = resp.content
-    root = ET.fromstring(content)
+        # A feed fetched mid-deploy can be cut off; retry a few times before failing.
+        for attempt in range(4):
+            resp = requests.get(feed_url, timeout=30)
+            resp.raise_for_status()
+            try:
+                root = ET.fromstring(resp.content)
+                break
+            except ET.ParseError as e:
+                if attempt == 3:
+                    raise
+                print(f"Feed not valid XML yet ({e}); retrying in 30s")
+                time.sleep(30)
     items = []
+    media_ns = "{http://search.yahoo.com/mrss/}content"
     for item in root.findall(".//item"):
+        img = item.find(media_ns)
+        if img is None:
+            img = item.find("enclosure")
         items.append({"title": clean_text(item.findtext("title")),
                       "link": (item.findtext("link") or "").strip(),
-                      "summary": clean_text(item.findtext("description"))})
+                      "summary": clean_text(item.findtext("description")),
+                      "image": (img.attrib.get("url", "") if img is not None else "").strip()})
     if not items:
         ns = {"atom": "http://www.w3.org/2005/Atom"}
         for entry in root.findall(".//atom:entry", ns):
@@ -583,7 +742,16 @@ def fetch_feed(feed_url):
                 "summary": clean_text(entry.findtext("atom:summary", default="", namespaces=ns)
                                       or entry.findtext("atom:content", default="", namespaces=ns)),
             })
-    return [i for i in items if i["link"]]
+    items = [i for i in items if i["link"]]
+    # Drop the site-wide tagline sentences that end many summaries.
+    counts = {}
+    for i in items:
+        for snt in set(sentences(i["summary"])):
+            counts[snt] = counts.get(snt, 0) + 1
+    for i in items:
+        kept = [snt for snt in sentences(i["summary"]) if counts[snt] < 3 or len(items) < 6]
+        i["summary"] = " ".join(kept) or i["summary"]
+    return items
 
 
 def fetch_page(url):
@@ -592,7 +760,429 @@ def fetch_page(url):
             return f.read()
     r = requests.get(url, timeout=25)
     r.raise_for_status()
-    return r.text
+    return r.content.decode("utf-8", "replace")  # the sites send no charset; never guess Latin-1
+
+
+# ---------------------------------------------------------- page facts --
+
+# Headings whose sections are link lists, sourcing notes or boilerplate, not content.
+SKIP_HEADINGS = ["related", "table of contents", "faq", "frequently asked", "comment", "share",
+                 "newsletter", "about the author", "source", "reference", "methodology", "disclosure",
+                 "does not claim", "read the complete", "continue", "compare addresses",
+                 "other ", "head-to-head comparisons with", "how we ", "evidence standard",
+                 "where to continue", "official manufacturer", "last updated", "changelog", "questions"]
+BOILER = re.compile(r"\b(checked|opened|read on|did not|documentation|verify|re-?check(ed)?|cookie|click|"
+                    r"this page|this guide|this dossier|this tool|we|our|log in|sign up for|newsletter|"
+                    r"frame the decision|sources?|reviewed|evidence|observations?|independent results|commission|"
+                    r"affiliate|fake review|winner|researched|provider tutorial|confirm the exact|before subscribing|"
+                    r"\d{1,2} (january|february|march|april|may|june|july|august|september|october|november|"
+                    r"december) 20\d\d)\b", re.I)
+POINT_SKIP = [h for h in SKIP_HEADINGS if h not in ("faq", "frequently asked", "questions")]
+UNITS = re.compile(r"(\$|€|£|₹|%|\b\d+(\.\d+)?\s?(gb|tb|mb|w|wh|kwh|mah|v|hz|kg|g|days?|months?|"
+                   r"years?|hours?|mo|yr|sites?|visits?)\b)", re.I)
+
+
+def page_soup(url):
+    try:
+        soup = BeautifulSoup(fetch_page(url), "html.parser")
+    except Exception as e:
+        print("Page fetch failed:", e)
+        return None, None
+    main = soup.find("main") or soup.find("article") or soup.body
+    for junk in (main.find_all(["nav", "footer", "aside", "form", "script", "style"]) if main else []):
+        junk.decompose()
+    return soup, main
+
+
+def skip_heading(text):
+    low = text.lower()
+    return len(text) < 4 or any(s in low for s in SKIP_HEADINGS)
+
+
+def _section_text(head, stop, scope, max_chars):
+    parts = []
+    for el in head.find_all_next(True):
+        if el.name in stop:
+            break
+        if scope is not None and scope not in el.parents:
+            break
+        if el.name in ("p", "li", "dd") and not el.find(["p", "li"]):
+            txt = re.sub(r"^\d{1,2}[.)]?\s+", "", clean_text(el.get_text(" ")))
+            if len(txt) > 25:
+                parts.append(txt if txt[-1] in ".!?" else txt + ".")
+        if len(" ".join(parts)) > max_chars:
+            break
+    return " ".join(parts)
+
+
+def extract_sections(main, fallback_summary, max_sections=5, max_chars=420):
+    """Up to max_sections {heading, body} pairs from the article (h2s, then h3s,
+    then FAQ items for tool pages), skipping sourcing and link-list sections."""
+    sections = []
+    try:
+        for level, stop in (("h2", ("h1", "h2")), ("h3", ("h1", "h2", "h3"))):
+            found = []
+            for head in (main.find_all(level) if main else []):
+                heading = clean_text(head.get_text())
+                if skip_heading(heading):
+                    continue
+                body = _section_text(head, stop, main, max_chars)
+                if len(body) > 60:
+                    found.append({"heading": heading, "body": trim_to_sentences(body, max_chars)})
+                if len(found) == max_sections:
+                    break
+            print(f"Page outline: {len(found)} usable {level} sections")
+            if len(found) > len(sections):
+                sections = found
+            if len(sections) >= 3:
+                break
+        if len(sections) < 3 and main:
+            before = len(sections)
+            for q in main.find_all(["summary", "dt"]):
+                question = clean_text(q.get_text(" "))
+                if q.name == "summary" and q.parent is not None:
+                    answer = clean_text(q.parent.get_text(" ")).replace(question, "", 1)
+                else:
+                    dd = q.find_next_sibling("dd")
+                    answer = clean_text(dd.get_text(" ")) if dd else ""
+                if len(question) > 8 and len(answer) > 40 and all(question != x["heading"] for x in sections):
+                    sections.append({"heading": question, "body": trim_to_sentences(answer, max_chars)})
+                if len(sections) == max_sections:
+                    break
+            if len(sections) > before:
+                sections = [x for x in sections if "frequently asked" not in x["heading"].lower()] or sections
+            print(f"Page outline: {len(sections)} sections after FAQ items")
+    except Exception as e:
+        print("Page parse fallback:", e)
+    if not sections:
+        sections = [{"heading": "Key Takeaway", "body": trim_to_sentences(fallback_summary, max_chars)}]
+    for sec in sections:
+        print("  section:", sec["heading"])
+    return sections
+
+
+def _cell(el):
+    t = clean_text(el.get_text(" "))
+    t = re.sub(r"\s*\+?\s*Compare\s*\W?\s*Save\s*$", "", t)
+    t = re.split(r" \(|; | · ", t)[0]  # keep the headline value, drop the fine print
+    return t.strip(" |")
+
+
+def _spec_points(main):
+    """Spec grids (a short label followed by its value) become one sentence."""
+    groups = {}
+    for lab in main.find_all(["span", "dt"]):
+        val = lab.find_next_sibling(["p", "dd", "strong"])
+        if val is None:
+            continue
+        lt, vt = clean_text(lab.get_text(" ")), clean_text(val.get_text(" "))
+        if not (2 < len(lt) < 30 and vt and len(vt) < 40 and re.search(r"\d", vt)):
+            continue
+        box = lab.parent.parent if len(lab.parent.find_all(recursive=False)) <= 2 else lab.parent
+        groups.setdefault(id(box), []).append(f"{lt.lower()} {vt}")
+    for pairs in groups.values():
+        if len(pairs) >= 2:
+            text = "; ".join(pairs[:4])
+            return [{"text": text[0].upper() + text[1:] + ".", "heading": "Key specs", "section": "Key specs",
+                     "table": True}]
+    return []
+
+
+def _table_points(table, heading):
+    rows = [r for r in table.find_all("tr")]
+    if len(rows) < 2:
+        return []
+    header = [_cell(c).rstrip(".") for c in rows[0].find_all(["th", "td"])]
+    out = []
+    for r in rows[1:]:
+        cells = [_cell(c).rstrip(".") for c in r.find_all(["th", "td"])]
+        if len(cells) < 2 or not cells[0] or len(cells) != len(header):
+            continue
+        if len(cells) == 2:
+            text = f"{cells[0]}: {cells[1]}."
+        else:
+            text = f"{cells[0]}: " + "; ".join(f"{h} {v}" for h, v in zip(header[1:], cells[1:]) if v and h) + "."
+        out.append({"text": text, "heading": cells[0], "section": heading, "table": True})
+    return out
+
+
+def extract_points(main, summary, n=3, max_chars=170):
+    """The n most concrete statements on the page (prices, specs, limits, counts),
+    in page order, each from a different section where possible. Each is
+    {text, heading} where heading is a short label for the on-screen card."""
+    cands, heading, pos = [], "", 0
+    if main is not None:
+        specs = _spec_points(main)
+        for el in main.find_all(["h2", "h3", "p", "li", "dd", "table"]):
+            if el.name in ("h2", "h3"):
+                heading = clean_text(el.get_text(" "))
+                continue
+            if heading and any(x in heading.lower() for x in POINT_SKIP):
+                continue
+            is_spec = el.name == "dd" or (el.name == "p" and el.find_previous_sibling(["span", "dt"]) is not None)
+            if is_spec and specs:
+                units, specs = specs, []  # the spec grid, once, where it sits on the page
+            elif is_spec:
+                continue
+            elif el.name == "table":
+                units = _table_points(el, heading)
+            elif el.find(["p", "li", "table"]) or el.find_parent("table") or el.find_parent("a"):
+                continue
+            else:
+                t = re.sub(r"^0?\d{1,2}[.)]?\s+(?=[A-Z])", "", clean_text(el.get_text(" ")))
+                t = re.sub(r"\s+([.,;:!?])", r"\1", t)
+                t = re.sub(r"^[^\w$€£₹(]+", "", t)  # leading ticks, bullets and arrows
+                units = [{"text": t, "heading": heading, "section": heading, "table": False}]
+            for u in units:
+                t = u["text"]
+                if len(t) < 35:
+                    continue
+                if len(t) > max_chars and u["table"]:
+                    continue
+                if len(t) > max_chars:
+                    t = trim_to_sentences(t, max_chars)
+                    if len(t) < 35 or len(t) > max_chars + 5:
+                        continue
+                score = 0
+                score += 3 if re.search(r"\d", t) else 0
+                score += 2 if UNITS.search(t) else 0
+                score += 1 if 60 <= len(t) <= 160 else 0
+                score += 1 if re.search(r"\b(cheaper|more|less|only|up to|renews?|limit|includes?|"
+                                        r"free|extra|fee|longer|faster|cost)\b", t, re.I) else 0
+                score += 1 if u["table"] else 0
+                score += 1 if re.search(r"[$€£₹]\s?\d", t) else 0
+                score -= 2 if "×" in t else 0
+                score -= 4 if "→" in t else 0
+                score -= 3 if re.match(r"(yes|no)\b", t, re.I) else 0
+                score -= 6 if BOILER.search(t) else 0
+                if similarity(set(t.lower().split()), set(summary.lower().split())) > 0.5:
+                    score -= 4
+                pos += 1
+                cands.append({**u, "text": t if t[-1] in ".!?" else t + ".", "score": score, "pos": pos})
+    # Concrete points (numbers, units) first; plain statements only fill the gaps.
+    cands = [c for c in cands if c["score"] >= 1]
+    picked, used_sections = [], []
+    # Words in most candidates (product names in a comparison) say nothing about overlap.
+    df = {}
+    for c in cands:
+        for w in set(c["text"].lower().split()):
+            df[w] = df.get(w, 0) + 1
+    common = {w for w, k in df.items() if k > max(2, len(cands) * 0.3)}
+
+    def bag(text):
+        return set(text.lower().split()) - common
+
+    def nums(text):
+        found = {x.rstrip(".,").removesuffix(".00") for x in re.findall(r"(?<![A-Za-z\d])\d[\d.,]*", text)}
+        return {x for x in found if not any(x in w for w in common)}
+
+    for c in sorted(cands, key=lambda c: (-min(c["score"], 5), c["pos"])):
+        if len(picked) == n:
+            break
+        if list(used_sections).count(c["section"]) >= 2:
+            continue
+        if any(similarity(bag(c["text"]), bag(p["text"])) > 0.5 for p in picked):
+            continue
+        if any(len(nums(c["text"]) & nums(p["text"])) >= 2 for p in picked):
+            continue
+        picked.append(c)
+        used_sections.append(c["section"])
+    picked.sort(key=lambda c: c["pos"])
+    if len(picked) < 2:  # thin page: fall back to the summary's own sentences
+        facts = [x for x in sentences(summary) if len(x) > 30 and not BOILER.search(x)][:n] \
+            or [x for x in sentences(summary) if len(x) > 30][:1]
+        picked = [{"text": f, "heading": "Quick fact"} for f in facts] or [{"text": summary[:170], "heading": "Quick fact"}]
+    for c in picked:
+        label = c.get("heading") or "At a glance"
+        if c.get("table") is False or len(label) > 60 or skip_heading(label):
+            label = c.get("section") or label
+        if re.search(r"frequently asked|questions\b", label, re.I):
+            label = "Good to know"
+        c["heading"] = label if 3 <= len(label) <= 70 else "At a glance"
+        print("  point:", c["heading"], "->", c["text"])
+    return [{"text": c["text"], "heading": c["heading"]} for c in picked]
+
+
+def spoken(text):
+    """Text as it should be read aloud (currency and unit shorthand expanded)."""
+    t = text.replace("US$", "$").replace("×", " times ").replace("–", " to ").replace("~", "about ")
+    t = re.sub(r"/mo\b\.?", " a month", t)
+    t = re.sub(r"/month\b", " a month", t)
+    t = re.sub(r"/yr\b|/year\b", " a year", t)
+    t = re.sub(r"(\d)\+", r"\1 plus", t)
+    t = re.sub(r"(\d)\.00\b", r"\1", t)
+    t = re.sub(r"(\d)\s?-\s?(\d)", r"\1 to \2", t)
+    for unit, word in (("kWh", "kilowatt-hours"), ("Wh", "watt-hours"), ("W", "watts"), ("kg", "kilograms"),
+                       ("h", "hours"), ("min", "minutes"), ("GB", "gigabytes"), ("TB", "terabytes"),
+                       ("mAh", "milliamp-hours"), ("Hz", "hertz"), ("V", "volts")):
+        t = re.sub(rf"(\d)\s?{unit}\b", rf"\1 {word}", t)
+    t = t.replace(" · ", ". ").replace(" | ", ", ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+# ------------------------------------------------------------ topic copy --
+
+def _fill(template, groups, n):
+    if not template:
+        return ""
+    text = template.format(n=n, **groups)
+    return text.replace("1 things", "one thing").replace("0 things", "a few things")
+
+
+def fix_brand(title, url, page_text):
+    """Put back a brand the feed title leaves out ("Explorer 600 Plus" becomes
+    "Jackery Explorer 600 Plus"), using the URL slug and the page's own casing."""
+    slug = [w for w in re.split(r"[-_]", url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]) if w]
+    low = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", title)]
+    first = next((i for i, w in enumerate(slug) if w.lower() in low), None)
+    if not first or first > 3:
+        return title
+    m = re.search(r"\b" + r"[\s-]+".join(re.escape(w) for w in slug[:first + 1]) + r"\b", page_text or "", re.I)
+    if not m:
+        return title
+    prefix = m.group(0)[: len(m.group(0)) - len(slug[first])]
+    if prefix.strip().lower() in title.lower():
+        return title
+    return re.sub(r"\b" + re.escape(slug[first]), lambda mm: prefix + mm.group(0), title, count=1, flags=re.I)
+
+
+def hashtag(name):
+    words = re.findall(r"[A-Za-z0-9]+", name)
+    if len(words) > 3 or (len(words) > 1 and any(re.search(r"\d", w) for w in words)):
+        words = words[:1]
+    tag = "".join(w if w.isupper() or not w.islower() else w.capitalize() for w in words)
+    return "#" + tag if 2 < len(tag) <= 24 and not tag.isdigit() else ""
+
+
+def topic_copy(item, title, rules, n_points, default):
+    """Hook line, thumbnail text and topic hashtags for a page, from the first
+    rule whose URL and title patterns match. rules: list of dicts with
+    path, title (regex with named groups), hook, thumb, sub, tags (group names)."""
+    path = urlsplit(item["link"]).path
+    for r in rules:
+        if not re.search(r["path"], path):
+            continue
+        m = re.search(r.get("title", r"(?P<t>.+)"), title, re.I)
+        if not m:
+            continue
+        g = {k: v.strip(" :") for k, v in m.groupdict().items() if v}
+        g.setdefault("t", title)
+        g.update({k + "_l": v.lower() for k, v in list(g.items())})
+        names = [g[k] for k in r.get("tags", []) if g.get(k)]
+        tags = [hashtag(x) for x in names]
+        return {"hook": _fill(r["hook"], g, n_points), "thumb": _fill(r["thumb"], g, n_points),
+                "sub": _fill(r.get("sub", ""), g, n_points), "hashtags": [t for t in tags if t][:2],
+                "names": names}
+    g = {"t": re.split(r"[:(]", title)[0].strip()}
+    return {"hook": _fill(default["hook"], g, n_points), "thumb": _fill(default["thumb"], g, n_points),
+            "sub": default.get("sub", ""), "hashtags": [], "names": []}
+
+
+def hashtag_line(topic_tags, base):
+    """Topic hashtags first (YouTube shows the first three above the title), then the channel's."""
+    base = base.split()
+    keep_last = [t for t in base if t.lower() == "#shorts"]
+    tags = list(dict.fromkeys(topic_tags + [t for t in base if t not in keep_last]))
+    return " ".join(tags[:5 - len(keep_last)] + keep_last)
+
+
+def video_tags(base, title, topic):
+    """Phrase tags rather than single words pulled from the title."""
+    phrases = [title.lower(), re.split(r"[:(]", title)[0].strip().lower()]
+    phrases += [x.lower() for x in topic.get("names", [])]
+    tags, total = [], 0
+    for t in dict.fromkeys(phrases + base):
+        t = t.strip()
+        if t and total + len(t) < 450:
+            tags.append(t)
+            total += len(t) + 1
+    return tags[:15]
+
+
+def fetch_image(url, name):
+    if not url:
+        return None
+    try:
+        r = requests.get(url, timeout=20)
+    except requests.RequestException:
+        return None
+    if r.status_code == 200 and len(r.content) > 5000 and r.headers.get("Content-Type", "").startswith("image"):
+        out = build_path(name)
+        with open(out, "wb") as f:
+            f.write(r.content)
+        return out
+    print("Pin image not available:", url, r.status_code)
+    return None
+
+
+# -------------------------------------------------------- pixabay b-roll --
+
+def pick_queries(item, rules, default):
+    text = (item["title"] + " " + item["link"]).lower()
+    for keys, queries in rules:
+        if any(k in text for k in keys):
+            return queries + default
+    return default
+
+
+def fetch_pixabay(queries, want=4, prefix="px"):
+    """Topic footage from Pixabay (free to use, no attribution needed) when
+    PIXABAY_API_KEY is set. Returns media entries like find_media(); an empty
+    list on any problem, so the committed clips are used instead."""
+    key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not key:
+        return []
+    got, seen = [], set()
+    for q in queries:
+        if len(got) >= want:
+            break
+        try:
+            r = requests.get("https://pixabay.com/api/videos/",
+                             params={"key": key, "q": q, "per_page": 20, "safesearch": "true",
+                                     "video_type": "film", "order": "popular"}, timeout=20)
+            r.raise_for_status()
+            hits = r.json().get("hits", [])
+        except Exception as e:
+            print(f"Pixabay search failed for {q!r}: {str(e)[:120]}")
+            continue
+        # Pixabay search is loose: keep clips whose own tags mention a word of the query.
+        words = {w for w in q.lower().split() if len(w) > 3}
+        hits = [h for h in hits if words & set(re.findall(r"[a-z]+", h.get("tags", "").lower()))]
+        random.shuffle(hits)
+        for h in hits:
+            if len(got) >= want or h["id"] in seen or not 6 <= h.get("duration", 0) <= 60:
+                continue
+            # Smallest rendition that is still at least 1080p (4K only costs download and decode time).
+            sizes = [v for v in h["videos"].values() if v.get("url") and min(v.get("width", 0), v.get("height", 0)) >= 720]
+            sizes.sort(key=lambda v: (min(v["width"], v["height"]) < 1080, v["width"] * v["height"]))
+            v = sizes[0] if sizes else {}
+            if not v or v.get("size", 0) > 60e6:
+                continue
+            out = build_path(f"{prefix}_{h['id']}.mp4")
+            try:
+                with requests.get(v["url"], timeout=60, stream=True) as d:
+                    d.raise_for_status()
+                    with open(out, "wb") as f:
+                        for chunk in d.iter_content(1 << 20):
+                            f.write(chunk)
+                w, hh, dur = probe(out)
+            except Exception as e:
+                print("Pixabay download failed:", str(e)[:120])
+                continue
+            seen.add(h["id"])
+            # crop: fill the frame even when the shape differs (no blurred side bars)
+            got.append({"path": out, "kind": "clip", "w": w, "h": hh, "dur": dur, "portrait": hh > w,
+                        "crop": True, "source": "pixabay"})
+            print(f"Pixabay clip {h['id']} for {q!r}: {w}x{hh}, {dur:.0f}s")
+    return got
+
+
+def broll_pool(stock, topical, keep_stock=3):
+    """Topic clips first, with a few committed clips/stills mixed in for variety."""
+    if len(topical) < 2:
+        return stock
+    extra = random.sample(stock, min(keep_stock, len(stock)))
+    return topical + extra
 
 
 # ------------------------------------------------------- topic spacing --
@@ -741,10 +1331,15 @@ def preview_sheet(video, out="preview_sheet.jpg", count=8):
                         "-frames:v", "1", "-vf", f"scale={tw}:{th}", frame], check=True)
         sheet.paste(Image.open(frame), ((i % cols) * tw, (i // cols) * th))
     sheet.save(out, quality=80)
-    if os.environ.get("PRINT_PREVIEW"):
-        import base64
-        with open(out, "rb") as f:
-            print("PREVIEW_B64_BEGIN")
-            print(base64.b64encode(f.read()).decode())
-            print("PREVIEW_B64_END")
+    print_image(out, "PREVIEW")
     return out
+
+
+def print_image(path, tag):
+    """Dry runs: print an image as base64 in the log (artifact downloads aren't always reachable)."""
+    if os.environ.get("PRINT_PREVIEW") and path and os.path.exists(path):
+        import base64
+        with open(path, "rb") as f:
+            print(f"{tag}_B64_BEGIN")
+            print(base64.b64encode(f.read()).decode())
+            print(f"{tag}_B64_END")

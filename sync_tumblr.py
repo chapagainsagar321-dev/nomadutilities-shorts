@@ -81,8 +81,12 @@ def fetch_newest_unposted(posted_urls):
         title = clean_text(item.findtext("title"))
         link = clean_url(item.findtext("link"))
         summary = clean_text(item.findtext("description"))
+        img = item.find("{http://search.yahoo.com/mrss/}content")
+        if img is None:
+            img = item.find("enclosure")
+        image = (img.attrib.get("url", "") if img is not None else "").strip()
         if link and url_key(link) not in posted_urls:
-            items.append({"title": title, "link": link, "summary": summary})
+            items.append({"title": title, "link": link, "summary": summary, "image": image})
 
     if not items:
         ns = {"atom": "http://www.w3.org/2005/Atom"}
@@ -102,15 +106,18 @@ def fetch_newest_unposted(posted_urls):
     return items[0]
 
 
-def get_pin_url(page_url):
+def get_pin_url(page_url, feed_image=""):
+    # The feed names each article's pin image (media:content); older pins used the page path.
     path = urlparse(page_url).path.strip("/")
-    pin_url = f"https://nomadutilities.com/images/pins/{path}.jpg"
-    try:
-        r = requests.get(pin_url, timeout=15, stream=True)
-        if r.status_code == 200 and "image" in r.headers.get("Content-Type", ""):
-            return pin_url
-    except Exception:
-        pass
+    for pin_url in (feed_image, f"https://nomadutilities.com/images/pins/{path.replace('/', '--')}.jpg"):
+        if not pin_url:
+            continue
+        try:
+            r = requests.get(pin_url, timeout=15, stream=True)
+            if r.status_code == 200 and "image" in r.headers.get("Content-Type", ""):
+                return pin_url
+        except Exception:
+            pass
 
     try:
         page = requests.get(page_url, timeout=20)
@@ -147,7 +154,7 @@ def post_to_tumblr(item):
     utm_link = f"{clean_url(item['link'])}?utm_source=tumblr&utm_medium=social"
     tags = build_tags(item)
 
-    pin_url = get_pin_url(clean_url(item["link"]))
+    pin_url = get_pin_url(clean_url(item["link"]), item.get("image", ""))
     caption = (
         f"<p><strong>{html.escape(title_clean)}</strong></p>"
         f"<p>{html.escape(item['summary'])}</p>"

@@ -1,10 +1,10 @@
 """Build and upload the 16:9 explainer video for the newest unposted article."""
+import datetime as dt
 import os
 import random
 import re
 
-from bs4 import BeautifulSoup
-
+import topics
 import video_kit as vk
 
 # ------------------------------------------------------------- brand --
@@ -34,75 +34,9 @@ W, H = 1920, 1080
 MAX_SECTIONS = 5
 SECTION_CHARS = 420     # narration per section, cut at a sentence boundary
 MIN_CHAPTER = 10.5      # YouTube ignores chapters shorter than 10 seconds
-SKIP_HEADINGS = ["related", "table of contents", "faq", "comment", "share", "newsletter", "about the author"]
-
-
-def _section_text(head, stop, scope):
-    parts = []
-    for el in head.find_all_next(True):
-        if el.name in stop:
-            break
-        if scope is not None and scope not in el.parents:
-            break
-        if el.name in ("p", "li", "dd") and not el.find(["p", "li"]):
-            txt = re.sub(r"^\d{1,2}[.)]?\s+", "", vk.clean_text(el.get_text(" ")))
-            if len(txt) > 25:
-                parts.append(txt if txt[-1] in ".!?" else txt + ".")
-        if len(" ".join(parts)) > SECTION_CHARS:
-            break
-    return " ".join(parts)
-
-
-def extract_sections(page_url, fallback_summary):
-    """Up to MAX_SECTIONS (heading, narration) pairs from the article.
-
-    Uses h2 sections; pages with too few h2s (tools, research files) fall back to h3s.
-    """
-    sections = []
-    try:
-        soup = BeautifulSoup(vk.fetch_page(page_url), "html.parser")
-        main = soup.find("main") or soup.find("article") or soup.body
-        for level, stop in (("h2", ("h1", "h2")), ("h3", ("h1", "h2", "h3"))):
-            found = []
-            for head in (main.find_all(level) if main else []):
-                heading = vk.clean_text(head.get_text())
-                if len(heading) < 5 or any(s in heading.lower() for s in SKIP_HEADINGS):
-                    continue
-                body = _section_text(head, stop, main)
-                if len(body) > 60:
-                    found.append({"heading": heading, "body": vk.trim_to_sentences(body, SECTION_CHARS)})
-                if len(found) == MAX_SECTIONS:
-                    break
-            print(f"Page outline: {len(found)} usable {level} sections")
-            if len(found) > len(sections):
-                sections = found
-            if len(sections) >= 3:
-                break
-        if len(sections) < 3 and main:
-            # Tool pages often keep their content in FAQ accordions (details/summary or dt/dd).
-            before = len(sections)
-            for q in main.find_all(["summary", "dt"]):
-                question = vk.clean_text(q.get_text(" "))
-                if q.name == "summary" and q.parent is not None:
-                    answer = vk.clean_text(q.parent.get_text(" ")).replace(question, "", 1)
-                else:
-                    dd = q.find_next_sibling("dd")
-                    answer = vk.clean_text(dd.get_text(" ")) if dd else ""
-                if len(question) > 8 and len(answer) > 40 and all(question != x["heading"] for x in sections):
-                    sections.append({"heading": question, "body": vk.trim_to_sentences(answer, SECTION_CHARS)})
-                if len(sections) == MAX_SECTIONS:
-                    break
-            if len(sections) > before:
-                # The questions replace a catch-all FAQ heading that would repeat their answers.
-                sections = [x for x in sections if "frequently asked" not in x["heading"].lower()] or sections
-            print(f"Page outline: {len(sections)} sections after FAQ items")
-    except Exception as e:
-        print("Page parse fallback:", e)
-    if not sections:
-        sections = [{"heading": "Key Takeaway", "body": vk.trim_to_sentences(fallback_summary, SECTION_CHARS)}]
-    for sec in sections:
-        print("  section:", sec["heading"])
-    return sections
+# Page types whose prices and terms change: the year in the title tells viewers it's current.
+YEAR_SECTIONS = ("/compare/", "/versus/", "/providers/", "/pricing-history/", "/portable-power/",
+                 "/remote-business/", "/tutorials/", "/services/", "/countries/", "/markets/", "/migrate/")
 
 
 def clean_title(raw):
@@ -117,8 +51,7 @@ def key_line(text):
     return first
 
 
-def build_slides(item, sections):
-    title = clean_title(item["title"])
+def build_slides(item, sections, title):
     summary = vk.trim_to_sentences(item["summary"], 260)
     slides = [{"label": INTRO_LABEL, "heading": title, "key": key_line(summary),
                "spoken": f"{title}. {summary}", "chapter": "Intro"}]
@@ -154,29 +87,42 @@ def chapters(slides):
     return "\n".join(f"{fmt_ts(t)} {name[:60]}" for t, name in marks)
 
 
-def thumbnail_source(media):
+def thumbnail_source(media, topical):
+    """A committed landscape still (on-brand art); a clip frame only if there are none.
+    Stock-footage frames make poor thumbnails (a random mid-clip frame is often off-topic)."""
     stills = [m for m in media if m["kind"] == "still" and not m["portrait"]]
     if stills:
         return random.choice(stills)["path"]
-    clip = random.choice([m for m in media if m["kind"] == "clip"])
+    clips = [m for m in topical if not m["portrait"]] or topical or [m for m in media if m["kind"] == "clip"]
+    clip = random.choice(clips)
     out = vk.build_path("thumb_frame.jpg")
     vk.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{clip['dur'] / 2:.2f}", "-i", clip["path"],
             "-frames:v", "1", out])
     return out
 
 
-def youtube_body(title, item, chap):
-    yt_title = title[:95].rstrip(" -:|")
+def search_title(title, item):
+    """Title for search: brand restored (done earlier) and the year on price-sensitive pages."""
+    year = str(dt.date.today().year)
+    path = "/" + item["link"].split("://", 1)[-1].split("/", 1)[-1]
+    if year not in title and not re.search(r"\b20\d\d\b", title) and path.startswith(YEAR_SECTIONS) \
+            and len(title) + 7 <= 95:
+        title = f"{title} ({year})"
+    return title[:95].rstrip(" -:|")
+
+
+def youtube_body(title, item, chap, topic, pixabay=False):
+    yt_title = search_title(title, item)
     if yt_title.isupper():
         yt_title = yt_title.title()
     link = item["link"].split("?")[0]
-    desc = (f"{DESC_LINK_LABEL}: {link}?utm_source=youtube&utm_medium=video_description\n\n"
-            f"{item['summary']}\n\n{DESC_DISCLAIMER}\n\n")
+    desc = (f"{item['summary']}\n\n{DESC_LINK_LABEL}: {link}?utm_source=youtube&utm_medium=video_description\n\n"
+            f"{DESC_DISCLAIMER}\n\n")
     if chap:
         desc += f"Chapters:\n{chap}\n\n"
-    desc += f"Made with AI-generated background footage.\n\n{HASHTAGS}"
-    words = [w.lower() for w in re.findall(r"[a-zA-Z]{4,}", title)]
-    tags = list(dict.fromkeys(BASE_TAGS + words))[:12]
+    footage = "AI-generated background footage and clips from Pixabay" if pixabay else "AI-generated background footage"
+    desc += f"Made with {footage}.\n\n{vk.hashtag_line(topic['hashtags'], HASHTAGS)}"
+    tags = vk.video_tags(BASE_TAGS, title, topic)
     return {
         "snippet": {"title": yt_title, "description": desc[:4900], "tags": tags, "categoryId": CATEGORY_ID},
         "status": {"privacyStatus": PRIVACY_STATUS, "selfDeclaredMadeForKids": False,
@@ -190,8 +136,11 @@ def main():
     item = vk.choose_item(vk.fetch_feed(FEED_URL), posted, "long", BRAND_WORDS)
     print("Selected page for 16:9 video:", item["title"], item["link"])
 
-    sections = extract_sections(item["link"], item["summary"])
-    title, slides = build_slides(item, sections)
+    soup, page = vk.page_soup(item["link"].split("?")[0])
+    title = vk.fix_brand(clean_title(item["title"]), item["link"], page.get_text(" ") if page else "")
+    sections = vk.extract_sections(page, item["summary"], MAX_SECTIONS, SECTION_CHARS)
+    topic = vk.topic_copy(item, title, topics.RULES, len(sections), topics.DEFAULT)
+    title, slides = build_slides(item, sections, title)
     total = time_slides(slides)
     print(f"Video length: {total:.1f}s across {len(slides)} slides")
 
@@ -202,15 +151,20 @@ def main():
     narration = vk.build_narration([s["audio"] for s in slides], [s["duration"] for s in slides],
                                    vk.build_path("narration.wav"))
     media = vk.find_media()
-    segments = vk.render_broll_track(media, [sl["start"] + sl["duration"] for sl in slides], W, H)
+    topical = vk.fetch_pixabay(vk.pick_queries(item, topics.BROLL_QUERIES, topics.DEFAULT_QUERIES), want=5)
+    pool = vk.broll_pool(media, topical, keep_stock=4)
+    segments = vk.render_broll_track(pool, [sl["start"] + sl["duration"] for sl in slides], W, H)
     out = vk.compose_video(segments, overlays, narration, total, W, H, "output_long.mp4", music=vk.pick_music())
-    thumb = vk.make_thumbnail(thumbnail_source(media), title, INTRO_LABEL, ACCENT, "thumbnail_long.jpg")
+    thumb = vk.make_thumbnail(thumbnail_source(media, topical), topic["thumb"], INTRO_LABEL, ACCENT,
+                              "thumbnail_long.jpg", sub=topic["sub"])
 
-    body = youtube_body(title, item, chapters(slides))
+    body = youtube_body(title, item, chapters(slides), topic, pixabay=bool(topical))
     print("Title:", body["snippet"]["title"])
     print(body["snippet"]["description"])
+    print("Tags:", body["snippet"]["tags"])
     if vk.DRY_RUN:
         vk.preview_sheet(out)
+        vk.print_image(thumb, "THUMB")
         print("DRY_RUN: skipping upload and logs")
         return
     vk.upload(youtube, out, body, thumbnail=thumb)
