@@ -88,9 +88,10 @@ def chapters(slides):
 
 
 def thumbnail_source(media, topical):
-    """A frame of a topic clip when there is one, otherwise a landscape still."""
+    """A committed landscape still (on-brand art); a clip frame only if there are none.
+    Stock-footage frames make poor thumbnails (a random mid-clip frame is often off-topic)."""
     stills = [m for m in media if m["kind"] == "still" and not m["portrait"]]
-    if stills and not topical:
+    if stills:
         return random.choice(stills)["path"]
     clips = [m for m in topical if not m["portrait"]] or topical or [m for m in media if m["kind"] == "clip"]
     clip = random.choice(clips)
