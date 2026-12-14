@@ -50,7 +50,7 @@ BROLL_QUERIES = [
     (("starlink",), ["satellite dish", "remote work camping"]),
     (("esim", "sim", "ipad", "device"), ["smartphone travel", "phone airport"]),
     (("plug", "voltage", "adapter", "usb-c", "charger"), ["power socket", "charging phone", "travel adapter"]),
-    (("mailbox", "mail", "registered agent", "postal"), ["mail letters", "post office", "envelopes"]),
+    (("mailbox", "mail", "registered agent", "postal"), ["mailbox", "post office", "envelope letter"]),
     (("insurance",), ["airport travel", "travel suitcase"]),
     (("vpn", "business services"), ["laptop security", "laptop working cafe"]),
 ]

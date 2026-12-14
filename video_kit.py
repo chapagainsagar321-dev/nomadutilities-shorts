@@ -774,7 +774,9 @@ SKIP_HEADINGS = ["related", "table of contents", "faq", "frequently asked", "com
 BOILER = re.compile(r"\b(checked|opened|read on|did not|documentation|verify|re-?check(ed)?|cookie|click|"
                     r"this page|this guide|this dossier|this tool|we|our|log in|sign up for|newsletter|"
                     r"frame the decision|sources?|reviewed|evidence|observations?|independent results|commission|"
-                    r"affiliate|fake review|winner)\b", re.I)
+                    r"affiliate|fake review|winner|researched|provider tutorial|confirm the exact|before subscribing|"
+                    r"\d{1,2} (january|february|march|april|may|june|july|august|september|october|november|"
+                    r"december) 20\d\d)\b", re.I)
 POINT_SKIP = [h for h in SKIP_HEADINGS if h not in ("faq", "frequently asked", "questions")]
 UNITS = re.compile(r"(\$|€|£|₹|%|\b\d+(\.\d+)?\s?(gb|tb|mb|w|wh|kwh|mah|v|hz|kg|g|days?|months?|"
                    r"years?|hours?|mo|yr|sites?|visits?)\b)", re.I)
@@ -1143,14 +1145,18 @@ def fetch_pixabay(queries, want=4, prefix="px"):
         except Exception as e:
             print(f"Pixabay search failed for {q!r}: {str(e)[:120]}")
             continue
+        # Pixabay search is loose: keep clips whose own tags mention a word of the query.
+        words = {w for w in q.lower().split() if len(w) > 3}
+        hits = [h for h in hits if words & set(re.findall(r"[a-z]+", h.get("tags", "").lower()))]
         random.shuffle(hits)
         for h in hits:
             if len(got) >= want or h["id"] in seen or not 6 <= h.get("duration", 0) <= 60:
                 continue
-            v = h["videos"].get("large") or {}
-            if not v.get("url") or min(v.get("width", 0), v.get("height", 0)) < 1080:
-                v = h["videos"].get("medium") or {}
-            if not v.get("url") or min(v.get("width", 0), v.get("height", 0)) < 720 or v.get("size", 0) > 60e6:
+            # Smallest rendition that is still at least 1080p (4K only costs download and decode time).
+            sizes = [v for v in h["videos"].values() if v.get("url") and min(v.get("width", 0), v.get("height", 0)) >= 720]
+            sizes.sort(key=lambda v: (min(v["width"], v["height"]) < 1080, v["width"] * v["height"]))
+            v = sizes[0] if sizes else {}
+            if not v or v.get("size", 0) > 60e6:
                 continue
             out = build_path(f"{prefix}_{h['id']}.mp4")
             try:
