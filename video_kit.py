@@ -776,6 +776,8 @@ BOILER = re.compile(r"\b(checked|opened|read on|did not|documentation|verify|re-
                     r"this page|this guide|this dossier|this tool|we|our|log in|sign up for|newsletter|"
                     r"frame the decision|sources?|reviewed|evidence|observations?|independent results|commission|"
                     r"affiliate|fake review|winner|researched|provider tutorial|confirm the exact|before subscribing|"
+                    r"runbook|start-to-finish|checkbox|stored only in this browser|value only the period|"
+                    r"framework|operationally relevant|must be reproduced|"
                     r"\d{1,2} (january|february|march|april|may|june|july|august|september|october|november|"
                     r"december) 20\d\d)\b", re.I)
 POINT_SKIP = [h for h in SKIP_HEADINGS if h not in ("faq", "frequently asked", "questions")]
@@ -999,15 +1001,53 @@ def extract_points(main, summary, n=3, max_chars=170):
         facts = [x for x in sentences(summary) if len(x) > 30 and not BOILER.search(x)][:n] \
             or [x for x in sentences(summary) if len(x) > 30][:1]
         picked = [{"text": f, "heading": "Quick fact"} for f in facts] or [{"text": summary[:170], "heading": "Quick fact"}]
+    used_labels = set()
     for c in picked:
         label = c.get("heading") or "At a glance"
         if c.get("table") is False or len(label) > 60 or skip_heading(label):
             label = c.get("section") or label
         if re.search(r"frequently asked|questions\b", label, re.I):
             label = "Good to know"
-        c["heading"] = label if 3 <= len(label) <= 70 else "At a glance"
+        label = label if 3 <= len(label) <= 70 else "At a glance"
+        if GENERIC_LABEL.search(label) or len(label) > 34:
+            label = point_label(c["text"])
+            if label in used_labels:
+                label = next(x for x in ("Worth knowing", "One more thing", "Also check") if x not in used_labels)
+        used_labels.add(label)
+        c["heading"] = label
         print("  point:", c["heading"], "->", c["text"])
     return [{"text": c["text"], "heading": c["heading"]} for c in picked]
+
+
+# Section names that say nothing on screen ("At a glance", "The short answer") give way to
+# a label built from the point itself.
+GENERIC_LABEL = re.compile(r"^(at a glance|good to know|quick fact|the short answer|overview|summary|"
+                           r"key takeaways?|in short|evaluating\b|what credible|what (you|to) need to know|"
+                           r"this is a\b|tl;?dr)", re.I)
+POINT_LABELS = [
+    (r"\brenew", "The renewal price"), (r"\brefund|money-back", "Refunds"),
+    (r"\bmigrat|transfer", "Moving your site"), (r"\b(backups?|restores?)\b", "Backups"),
+    (r"\b(2fa|password|firewall|malware|security|ssl|tls|https|certificates?)\b", "Security"),
+    (r"\b(dns|mx|spf|dkim|dmarc|nameserver)", "DNS and email"),
+    (r"\b(data cent(er|re)s?|region|location|km away|latency)\b", "Server location"),
+    (r"\b(wordpress|php|plugins?|themes?)\b", "WordPress"),
+    (r"\b(plugs?|sockets?|volts?|voltage|\d+\s?v|\d+\s?hz)\b", "Plugs and voltage"),
+    (r"\b(esims?|sims?|roaming)\b", "Phone and SIM"),
+    (r"\b(\d[\d,.]*\s?k?wh|watts?|capacity|battery|charg\w*)\b", "Power"),
+    (r"\b(customs|duty|duties|tax|taxes)\b", "Taxes and duties"),
+    (r"[$€£₹]\s?\d|\b(price|cost|fee|paid|cheaper)\b", "The price"),
+]
+
+
+def point_label(text):
+    """Short on-screen label for a point: its own 'Label:' prefix, else its topic."""
+    m = re.match(r"^([A-Z][^:;.]{2,28}):\s", text)
+    if m:
+        return m.group(1)
+    for pat, label in POINT_LABELS:
+        if re.search(pat, text, re.I):
+            return label
+    return "Worth knowing"
 
 
 def spoken(text):
@@ -1023,7 +1063,9 @@ def spoken(text):
                        ("h", "hours"), ("min", "minutes"), ("GB", "gigabytes"), ("TB", "terabytes"),
                        ("mAh", "milliamp-hours"), ("Hz", "hertz"), ("V", "volts")):
         t = re.sub(rf"(\d)\s?{unit}\b", rf"\1 {word}", t)
-    t = t.replace(" · ", ". ").replace(" | ", ", ")
+    t = re.sub(r"₹\s?(\d[\d,.]*)", r"\1 rupees", t)
+    t = re.sub(r";\s*Notes? ", "; ", t)
+    t = t.replace(" · ", ". ").replace(" | ", ", ").replace("; ", ". ")
     return re.sub(r"\s+", " ", t).strip()
 
 
@@ -1061,6 +1103,11 @@ def hashtag(name):
     return "#" + tag if 2 < len(tag) <= 24 and not tag.isdigit() else ""
 
 
+def soft_lower(text):
+    """Lower-case ordinary capitalised words but keep acronyms and brand casing (SSL, WordPress)."""
+    return " ".join(w.lower() if w[:1].isupper() and w[1:].islower() else w for w in text.split(" "))
+
+
 def topic_copy(item, title, rules, n_points, default):
     """Hook line, thumbnail text and topic hashtags for a page, from the first
     rule whose URL and title patterns match. rules: list of dicts with
@@ -1074,15 +1121,15 @@ def topic_copy(item, title, rules, n_points, default):
             continue
         g = {k: v.strip(" :") for k, v in m.groupdict().items() if v}
         g.setdefault("t", title)
-        g.update({k + "_l": v.lower() for k, v in list(g.items())})
+        g.update({k + "_l": soft_lower(v) for k, v in list(g.items())})
         names = [g[k] for k in r.get("tags", []) if g.get(k)]
         tags = [hashtag(x) for x in names]
         return {"hook": _fill(r["hook"], g, n_points), "thumb": _fill(r["thumb"], g, n_points),
                 "sub": _fill(r.get("sub", ""), g, n_points), "hashtags": [t for t in tags if t][:2],
-                "names": names}
+                "names": names, "title": _fill(r.get("short_title", ""), g, n_points)}
     g = {"t": re.split(r"[:(]", title)[0].strip()}
     return {"hook": _fill(default["hook"], g, n_points), "thumb": _fill(default["thumb"], g, n_points),
-            "sub": default.get("sub", ""), "hashtags": [], "names": []}
+            "sub": default.get("sub", ""), "hashtags": [], "names": [], "title": ""}
 
 
 def hashtag_line(topic_tags, base):
@@ -1223,9 +1270,10 @@ def save_json(path, data):
         f.write("\n")
 
 
-def choose_item(items, own_posted, kind, brand_words=(), now=None):
+def choose_item(items, own_posted, kind, brand_words=(), now=None, low_priority=()):
     """Newest feed item this format hasn't posted, and that no video (Short or
-    long) has covered in the last 7 days, by URL or by a similar title."""
+    long) has covered in the last 7 days, by URL or by a similar title.
+    Pages whose URL path matches a low_priority regex are only used when nothing else fits."""
     now = now or dt.datetime.now(dt.timezone.utc)
     posted = {normalize_url(u) for u in own_posted}
     log = load_json(TOPIC_LOG, [])
@@ -1239,6 +1287,9 @@ def choose_item(items, own_posted, kind, brand_words=(), now=None):
     if not fresh:
         raise RuntimeError(f"No {kind} candidate: every unposted page was covered in the last "
                            f"{TOPIC_WINDOW_DAYS} days.")
+    if low_priority:
+        low = [i for i in fresh if any(re.search(p, urlsplit(i["link"]).path) for p in low_priority)]
+        fresh = [i for i in fresh if i not in low] + low
     scored = []
     for pos, it in enumerate(fresh):
         w = topic_words(it["title"], brand_words)
