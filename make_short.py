@@ -52,7 +52,7 @@ def build_copy(item, main, page_text, n_points):
         "title": title, "hook": topic["hook"], "points": points,
         "spoken": [topic["hook"]] + [vk.spoken(p["text"]) for p in points] + [CTA_SPOKEN],
         "body": {
-            "snippet": {"title": title[:95].rstrip(" -:|"), "description": desc[:4900], "categoryId": CATEGORY_ID,
+            "snippet": {"title": (topic.get("title") or title)[:95].rstrip(" -:|"), "description": desc[:4900], "categoryId": CATEGORY_ID,
                         "tags": vk.video_tags(BASE_TAGS, title, topic)},
             "status": {"privacyStatus": PRIVACY_STATUS, "selfDeclaredMadeForKids": False,
                        "containsSyntheticMedia": True},
@@ -63,7 +63,8 @@ def build_copy(item, main, page_text, n_points):
 def main():
     youtube = vk.youtube_client() if os.environ.get("YT_REFRESH_TOKEN") or not vk.DRY_RUN else None
     posted = vk.load_json(POSTED_FILE, [])
-    item = vk.choose_item(vk.fetch_feed(FEED_URL), posted, "short", BRAND_WORDS)
+    item = vk.choose_item(vk.fetch_feed(FEED_URL), posted, "short", BRAND_WORDS,
+                          low_priority=getattr(topics, "LOW_PRIORITY_SHORTS", ()))
     print("Selected page:", item["title"], item["link"])
     soup, page = vk.page_soup(item["link"].split("?")[0])
     page_text = page.get_text(" ") if page else ""
