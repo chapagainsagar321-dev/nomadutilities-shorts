@@ -940,9 +940,15 @@ def extract_points(main, summary, n=3, max_chars=170):
                 if len(t) > max_chars and u["table"]:
                     continue
                 if len(t) > max_chars:
-                    t = trim_to_sentences(t, max_chars)
-                    if len(t) < 35 or len(t) > max_chars + 5:
+                    # Keep whole sentences only; never cut one off mid-way.
+                    whole = ""
+                    for snt in sentences(t):
+                        if len(whole) + len(snt) + 1 > max_chars:
+                            break
+                        whole = (whole + " " + snt).strip()
+                    if len(whole) < 35:
                         continue
+                    t = whole
                 score = 0
                 score += 3 if re.search(r"\d", t) else 0
                 score += 2 if UNITS.search(t) else 0
