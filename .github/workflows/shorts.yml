@@ -32,6 +32,10 @@ jobs:
       TEST_UPLOAD: ${{ inputs.test_upload && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Latest tip, not the commit from when the run was queued: a run that
+          # waited behind another video must see that video's topic log.
+          ref: ${{ github.ref_name }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -73,7 +77,11 @@ jobs:
           if git diff --staged --quiet; then exit 0; fi
           git commit -m "Log uploaded Short"
           for i in 1 2 3 4; do
-            if git pull --rebase && git push; then exit 0; fi
+            if git push; then exit 0; fi
+            git fetch -q origin "$GITHUB_REF_NAME"
+            python merge_logs.py "origin/$GITHUB_REF_NAME" posted.json topic_log.json
+            git add posted.json topic_log.json
+            git commit -q -m "Log uploaded Short"
             sleep $((i * 5))
           done
           exit 1
