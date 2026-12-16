@@ -710,18 +710,19 @@ def fetch_feed(feed_url):
             content = f.read()
         root = ET.fromstring(content)
     else:
-        # A feed fetched mid-deploy can be cut off; retry a few times before failing.
-        for attempt in range(4):
+        # A feed fetched mid-deploy can be cut off; a deploy takes about 5 minutes,
+        # so keep retrying for up to 10 before failing.
+        for attempt in range(11):
             resp = requests.get(feed_url, timeout=30)
             resp.raise_for_status()
             try:
                 root = ET.fromstring(resp.content)
                 break
             except ET.ParseError as e:
-                if attempt == 3:
+                if attempt == 10:
                     raise
-                print(f"Feed not valid XML yet ({e}); retrying in 30s")
-                time.sleep(30)
+                print(f"Feed not valid XML yet ({e}); retrying in 60s")
+                time.sleep(60)
     items = []
     media_ns = "{http://search.yahoo.com/mrss/}content"
     for item in root.findall(".//item"):
