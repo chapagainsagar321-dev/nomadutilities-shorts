@@ -704,25 +704,55 @@ def normalize_url(url):
     return urlunsplit((p.scheme, p.netloc.lower(), p.path.rstrip("/") or "/", "", ""))
 
 
+def salvage_feed(content):
+    """Parse each <item> on its own so one broken item can't stop a run."""
+    text = content.decode("utf-8", "replace")
+    root = ET.Element("rss")
+    channel = ET.SubElement(root, "channel")
+    wrap = '<w xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="http://www.w3.org/2005/Atom" ' \
+           'xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+    bad = 0
+    for block in re.findall(r"<item\b.*?</item>", text, flags=re.S):
+        try:
+            channel.append(ET.fromstring(wrap + block + "</w>")[0])
+        except ET.ParseError:
+            bad += 1
+    print(f"Feed salvaged: {len(channel)} items parsed, {bad} skipped")
+    if not len(channel):
+        raise RuntimeError("Feed has no readable items")
+    return root
+
+
 def fetch_feed(feed_url):
     if os.environ.get("FEED_FILE"):
         with open(os.environ["FEED_FILE"], "rb") as f:
             content = f.read()
         root = ET.fromstring(content)
     else:
-        # A feed fetched mid-deploy can be cut off; a deploy takes about 5 minutes,
-        # so keep retrying for up to 10 before failing.
-        for attempt in range(11):
-            resp = requests.get(feed_url, timeout=30)
+        # A feed fetched mid-deploy can be cut off, and a cache can keep serving a
+        # broken copy: retry with a cache-busting query, then salvage the items
+        # that do parse rather than fail the run.
+        content = b""
+        for attempt in range(4):
+            url = feed_url if attempt == 0 else f"{feed_url}?v={int(time.time())}"
+            resp = requests.get(url, timeout=30, headers={"Cache-Control": "no-cache"})
             resp.raise_for_status()
+            content = resp.content
             try:
-                root = ET.fromstring(resp.content)
+                root = ET.fromstring(content)
                 break
             except ET.ParseError as e:
-                if attempt == 10:
-                    raise
-                print(f"Feed not valid XML yet ({e}); retrying in 60s")
-                time.sleep(60)
+                if attempt == 0:
+                    lines = content.decode("utf-8", "replace").splitlines()
+                    line = e.position[0]
+                    print("Feed not valid XML:", e)
+                    for n in range(max(1, line - 2), min(len(lines), line + 1) + 1):
+                        print(f"  {n}: {lines[n - 1][:160]}")
+                if attempt < 3:
+                    print("Retrying the feed in 60s")
+                    time.sleep(60)
+        else:
+            root = salvage_feed(content)
     items = []
     media_ns = "{http://search.yahoo.com/mrss/}content"
     for item in root.findall(".//item"):
@@ -1214,11 +1244,17 @@ def fetch_pixabay(queries, want=4, prefix="px"):
                 continue
             out = build_path(f"{prefix}_{h['id']}.mp4")
             try:
-                with requests.get(v["url"], timeout=60, stream=True) as d:
-                    d.raise_for_status()
-                    with open(out, "wb") as f:
-                        for chunk in d.iter_content(1 << 20):
-                            f.write(chunk)
+                # The Pixabay CDN answers 429 when a runner pulls clips back to back.
+                for wait in (0, 4, 10, 20):
+                    time.sleep(wait)
+                    with requests.get(v["url"], timeout=60, stream=True) as d:
+                        if d.status_code == 429 and wait < 20:
+                            continue
+                        d.raise_for_status()
+                        with open(out, "wb") as f:
+                            for chunk in d.iter_content(1 << 20):
+                                f.write(chunk)
+                    break
                 w, hh, dur = probe(out)
             except Exception as e:
                 print("Pixabay download failed:", str(e)[:120])
