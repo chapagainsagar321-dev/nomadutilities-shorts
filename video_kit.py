@@ -723,6 +723,9 @@ def salvage_feed(content):
     return root
 
 
+FEED_CACHE = "feed_cache.xml"
+
+
 def fetch_feed(feed_url):
     if os.environ.get("FEED_FILE"):
         with open(os.environ["FEED_FILE"], "rb") as f:
@@ -740,9 +743,14 @@ def fetch_feed(feed_url):
             content = resp.content
             try:
                 root = ET.fromstring(content)
+                with open(FEED_CACHE, "wb") as f:
+                    f.write(content)
                 break
             except ET.ParseError as e:
                 if attempt == 0:
+                    title = re.search(rb"<title[^>]*>(.*?)</title>", content, flags=re.S | re.I)
+                    print(f"Feed response: HTTP {resp.status_code}, {resp.headers.get('content-type')}, "
+                          f"{len(content)} bytes, page title {title.group(1)[:120] if title else None}")
                     lines = content.decode("utf-8", "replace").splitlines()
                     line = e.position[0]
                     print("Feed not valid XML:", e)
@@ -752,7 +760,17 @@ def fetch_feed(feed_url):
                     print("Retrying the feed in 60s")
                     time.sleep(60)
         else:
-            root = salvage_feed(content)
+            try:
+                root = salvage_feed(content)
+            except RuntimeError:
+                # The host sometimes answers runners with an HTML page instead of the
+                # feed for several minutes. Use the last good copy (restored by the
+                # workflow's cache step) rather than skip the day.
+                if not os.path.exists(FEED_CACHE):
+                    raise
+                print(f"Using the cached feed from {dt.datetime.fromtimestamp(os.path.getmtime(FEED_CACHE), dt.timezone.utc):%Y-%m-%d %H:%M} UTC")
+                with open(FEED_CACHE, "rb") as f:
+                    root = ET.fromstring(f.read())
     items = []
     media_ns = "{http://search.yahoo.com/mrss/}content"
     for item in root.findall(".//item"):
