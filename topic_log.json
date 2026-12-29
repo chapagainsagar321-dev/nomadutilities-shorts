@@ -166,5 +166,11 @@
     "kind": "short",
     "url": "https://nomadutilities.com/tools/device-compatibility",
     "title": "Phone eSIM and charger compatibility checker"
+  },
+  {
+    "date": "2026-12-29T20:46:42+00:00",
+    "kind": "long",
+    "url": "https://nomadutilities.com/tools/device-compatibility/galaxy-s25",
+    "title": "Samsung Galaxy S25 eSIM, SIM and charging compatibility"
   }
 ]
