@@ -184,5 +184,11 @@
     "kind": "short",
     "url": "https://nomadutilities.com/connectivity/esim/destinations/southeast-asia",
     "title": "Southeast Asia eSIM guide: networks, plans and setup"
+  },
+  {
+    "date": "2026-12-31T20:32:35+00:00",
+    "kind": "long",
+    "url": "https://nomadutilities.com/connectivity/esim/providers/airalo",
+    "title": "Airalo eSIM: plans, coverage and limits"
   }
 ]
