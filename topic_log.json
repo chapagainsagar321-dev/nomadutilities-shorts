@@ -190,5 +190,11 @@
     "kind": "long",
     "url": "https://nomadutilities.com/connectivity/esim/providers/airalo",
     "title": "Airalo eSIM: plans, coverage and limits"
+  },
+  {
+    "date": "2027-01-01T20:26:12+00:00",
+    "kind": "short",
+    "url": "https://nomadutilities.com/compare/alosim-vs-yesim",
+    "title": "aloSIM vs Yesim"
   }
 ]
